@@ -1,0 +1,34 @@
+# Written by tools/make_synthetic_corpus.py. Do not edit by hand.
+name = "synthetic-english"
+description = "Generated English sentences for CPU tests and the benchmark"
+language = "en"
+licence = "Apache-2.0, generated for this repository by tools/make_synthetic_corpus.py"
+format = "jsonl"
+
+[[shards]]
+name = "train-000.jsonl"
+split = "train"
+url = "train-000.jsonl"
+sha256 = "c3747a751bbb6de498a50f040e0bfb9d5dc65cd1250b20969f2eb9c5e433d0a8"
+size_bytes = 159013
+
+[[shards]]
+name = "train-001.jsonl"
+split = "train"
+url = "train-001.jsonl"
+sha256 = "e7c720b801bb5ebe49d61d257bf532b5ffb4dcede71017063acb82e43fb37e3a"
+size_bytes = 151444
+
+[[shards]]
+name = "train-002.jsonl"
+split = "train"
+url = "train-002.jsonl"
+sha256 = "158f815ac8cfdecd24b1cfb2d613450f8b65fa98ff4cc89f0989de38d0e2e811"
+size_bytes = 156031
+
+[[shards]]
+name = "val-000.jsonl"
+split = "val"
+url = "val-000.jsonl"
+sha256 = "101db0819cc3d5a6fcd93360e281247d403b331e7078a9ea5b55e02596c89cc9"
+size_bytes = 71369
