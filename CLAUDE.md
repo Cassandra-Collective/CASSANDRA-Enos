@@ -93,6 +93,67 @@ The job is to make them runnable and to say exactly how to run them.
 | Pushing | The owner asked for each finished milestone to be pushed to `main` |
 | Checkpoint store (OI-2) | A private Hugging Face repository, built behind the storage interface after the local-folder backend passes the relay tests |
 
+## Where the work stands
+
+Milestones 0 to 3 are finished and on `main`: foundation, core (config,
+tokenizer, data, model, trainer, validation loss, result records) and the G0
+benchmark. `docs/TRACEABILITY.md` has the status of every requirement.
+Everything was run on a CPU only. The G0 notebook has not yet been run on
+Colab by anyone.
+
+**Next: milestone 4, the relay** (FR-RLY-01 to 18, with NFR-01, 02, 05, 09,
+12, 15). The storage interface with a local-folder backend, checkpoints,
+baton, heartbeat and takeover, resume checks, the run log, the one-command
+relay turn with its notebook, the relay acceptance test in CI, written steps
+for the real one on Colab, and then the Hugging Face backend.
+
+Put these to the owner as multiple-choice questions before building. None is
+decided yet:
+
+1. **Acceptance tolerance.** NFR-01 and NFR-02 use the seed spread "measured
+   at G1", but FR-RLY-18 needs the acceptance test before G1. The test has to
+   measure its own spread: how many seeds, which statistic, and how large the
+   small acceptance run is.
+2. **Commit check on resume (FR-RLY-09).** An exact match blocks a months-long
+   run on any commit to the repository. Options: the turn checks out the run's
+   commit; an override that is recorded in the run log.
+3. **Dead sessions (FR-RLY-12, FR-RLY-08).** A session that dies cannot write
+   its run-log line. Who writes it, and may a member retake their own baton?
+   A slow session that was taken over must also be stopped from publishing a
+   checkpoint (a check of the baton before each publish).
+4. **PyTorch version changing during a run.** Colab images change. Refuse,
+   warn, or record only.
+5. **Mixed-GPU relay (FR-RLY-17).** Which GPU types. A T4 computes in fp16, so
+   a mix that includes it needs `train.allow_mixed_precision`.
+6. **L4-hours (FR-EVL-06, NFR-15).** What the figure means for segments on
+   other GPU types. Result records currently hold hours per GPU type and
+   count `l4_hours` on L4 cards only.
+7. **Hugging Face store.** The repository name, the name of the Colab secret
+   that holds each member's token, and adding the client library as a
+   dependency. Its `parent_commit` conditional write was read in old
+   documentation only; the storage quota and whether deleted checkpoints keep
+   counting are unconfirmed.
+8. **Storage interface details.** "Get verifies against its manifest" does not
+   fit the baton, the run log or LATEST, and the run log needs an append that
+   is not one of the five operations. The store layout also needs places for
+   the run's resolved config, metrics and result records.
+9. **Retention against evaluation (FR-RLY-04, FR-EVL-07).** Gate checkpoints
+   must be kept, but evaluation may only write result records. Retention can
+   read those records.
+10. **Gate-run guard (FR-RLY-18).** Whether the train command enforces it.
+
+Notes for whoever builds it:
+
+- The trainer already hands a `Snapshot` to a checkpoint hook and restores
+  from one; `Snapshot.to_files()` gives the three checkpoint files as bytes.
+  For the flagship, write tensors straight to files instead, because a
+  snapshot plus its serialised copy would need about 17 GB of host RAM.
+- `prepare_run` reports when the uncommitted-code or memory override was
+  used. FR-TRN-06 and FR-MOD-09 require both to be written to the run log.
+- Time, the device and storage are injected everywhere, so heartbeat ages,
+  time budgets and crashes can be tested on a CPU without sleeping.
+- Account labels go through `accounts.validate_account_label`.
+
 ## Commands
 
 ```bash
