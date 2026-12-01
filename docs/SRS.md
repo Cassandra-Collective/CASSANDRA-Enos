@@ -179,7 +179,7 @@ The benchmark is gate G0. It tells each member how many tokens one compute unit 
 | FR-MOD-05 | A hashed n-gram embedding table shall be available as a component that is off by default. | Should | Test |
 | FR-MOD-06 | Context length shall be configurable, and 1,024 and 2,048 tokens shall both be supported. | Must | Test |
 | FR-MOD-07 | Weights shall be stored in fp32. The forward and backward passes shall run in bf16 where the GPU supports it. | Must | Test |
-| FR-MOD-08 | A config shall have a canonical hash that covers every field that changes the model or the training result, and no field that does not. | Must | Test |
+| FR-MOD-08 | A config shall have a canonical hash that covers every field that changes the model or the training result, and no field that does not. The seed is kept beside the hash, not in it. How a batch is split for gradient accumulation is not covered, because it changes rounding order and not the mathematics. | Must | Test |
 | FR-MOD-09 | Before training starts the system shall report the parameter count and an estimate of training memory, and refuse to start if the estimate exceeds the GPU's memory. | Should | Test |
 
 ### Training (FR-TRN)

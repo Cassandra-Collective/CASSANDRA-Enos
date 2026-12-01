@@ -1,0 +1,36 @@
+# Cassandra Enos, the flagship model measured at gate G3.
+#
+# PROVISIONAL. Depth 24 is the lower end of the roadmap's 24 to 26 range and
+# the 32,768-token vocabulary is the size of the public recipe the roadmap
+# cites. Both are placeholders: the depth waits on the L4 memory check, and
+# the corpus, vocabulary size, context length and batch size are set by the
+# ablations. The Enos tokenizer does not exist yet. Nothing here has been run.
+#
+# This config can report a parameter count and a memory estimate. The trainer
+# refuses to start a run from it.
+
+[meta]
+name = "enos"
+description = "Cassandra Enos flagship, provisional shape"
+gate = "G3"
+status = "provisional"
+provisional_reason = "Depth, vocabulary, corpus, context length and batch size are decided by the L4 memory check and the ablations; the Enos tokenizer is not built yet."
+
+[model]
+depth = 24
+context_length = 1024
+
+[tokenizer]
+name = "enos"
+vocab_size = 32768
+vocab_hash = ""
+
+[data]
+manifest = ""
+manifest_hash = ""
+
+[train]
+batch_size = 32
+micro_batch_size = 4
+total_steps = 100000
+precision = "bf16"

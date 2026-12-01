@@ -1,0 +1,45 @@
+# A model small enough to train on a CPU in seconds. Tests, CI and the CPU
+# relay acceptance test use it. It is not a gate config.
+
+[meta]
+name = "tiny"
+description = "CPU-sized model on the synthetic corpus, for tests"
+
+[model]
+depth = 2
+width_per_layer = 32
+head_dim = 16
+context_length = 64
+value_embedding_tables = 1
+
+[tokenizer]
+name = "byte"
+vocab_size = 257
+vocab_hash = "8929fd95c36b9fb7fe7976c043b0230280a561480cc93ed6d54b68afa223d71f"
+
+[data]
+manifest = "data/synthetic-english/manifest.toml"
+manifest_hash = "77b43180f8eefb7e16ddcd420831cfb56a795489484dd372648c15a5b4ccd841"
+
+[train]
+batch_size = 8
+micro_batch_size = 4
+total_steps = 120
+precision = "fp32"
+
+[optim]
+matrix_lr = 0.02
+embedding_lr = 0.1
+unembedding_lr = 0.01
+muon_momentum_warmup_steps = 20
+
+[schedule]
+warmup_steps = 5
+cooldown_fraction = 0.4
+
+[eval]
+val_tokens = 8192
+val_interval = 40
+
+[log]
+log_interval = 20

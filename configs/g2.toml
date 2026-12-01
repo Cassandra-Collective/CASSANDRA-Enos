@@ -1,0 +1,37 @@
+# The model for gate G2: the GPT-2 Medium line, validation loss at most 2.92 on
+# FineWeb with the GPT-2 tokenizer.
+#
+# PROVISIONAL. The model shape below is the plan. The data source, its
+# validation split, and every value under [train], [optim], [schedule] and
+# [eval] are placeholders taken from published recipes. None has been run.
+# They are settled, and this config made ready, when G2 is prepared.
+
+[meta]
+name = "g2"
+description = "GPT-2 Medium line, depth 16"
+gate = "G2"
+status = "provisional"
+provisional_reason = "The FineWeb source, its validation split and the training settings are decided when G2 is prepared."
+
+[model]
+depth = 16
+context_length = 1024
+
+[tokenizer]
+name = "gpt2"
+vocab_size = 50257
+vocab_hash = "3a4b6223002dad579b85d80ae409ecb3fc2519c7a5e1072261eb26dde9b0b5a0"
+
+[data]
+manifest = ""
+manifest_hash = ""
+
+[train]
+batch_size = 32
+micro_batch_size = 8
+total_steps = 20000
+precision = "bf16"
+
+[eval]
+val_tokens = 10485760
+val_interval = 500
