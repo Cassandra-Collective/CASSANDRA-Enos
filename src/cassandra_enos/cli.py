@@ -1,37 +1,49 @@
 """The ``enos`` command line.
 
 Each SRS command is a subcommand, added by the milestone that implements it.
-Built so far: ``config``, ``tokenizer`` and ``data``.
+Built so far: ``config``, ``tokenizer``, ``data`` and ``bench``.
 """
 
 import argparse
 import sys
+import tomllib
 from collections.abc import Sequence
 from pathlib import Path
 from typing import cast
 
 from cassandra_enos import __version__
+from cassandra_enos.accounts import AccountLabelError
+from cassandra_enos.bench import (
+    DEFAULT_SIZES,
+    BenchError,
+    append_to_log,
+    format_record,
+    run_benchmark,
+)
 from cassandra_enos.config import Config, ConfigError, named_configs
 from cassandra_enos.data import (
     ChecksumMismatchError,
+    DataError,
     FetchError,
     ManifestError,
     ShardFormatError,
     ShardStore,
     load_manifest,
 )
-from cassandra_enos.device import PRECISIONS, DeviceInfo, Precision
+from cassandra_enos.device import PRECISIONS, DeviceInfo, Precision, PrecisionMismatchError
 from cassandra_enos.model import (
     MemoryEstimateError,
     check_memory,
     count_parameters,
     estimate_training_memory,
 )
-from cassandra_enos.provenance import repo_root
+from cassandra_enos.provenance import ProvenanceError, repo_root
 from cassandra_enos.tokenizer import load_tokenizer, tokenizer_names
 
 _GIB = 1 << 30
 DEFAULT_CACHE_DIR = Path("local") / "cache"
+DEFAULT_BENCH_DIR = Path("local") / "bench"
+SHARED_BENCH_LOG = "registry/benchmark_log.jsonl"
 
 
 def _load_config(name_or_path: str) -> Config:
@@ -137,6 +149,54 @@ def _data_prepare(args: argparse.Namespace) -> int:
     return 0
 
 
+def _parse_override(text: str) -> tuple[str, object]:
+    """Turn ``section.field=value`` into a config override, reading the value as TOML."""
+    dotted, separator, raw = text.partition("=")
+    if not separator or not dotted:
+        raise ConfigError(f"expected section.field=value, got {text!r}")
+    try:
+        value: object = tomllib.loads(f"value = {raw}")["value"]
+    except tomllib.TOMLDecodeError:
+        value = raw
+    return dotted, value
+
+
+def _bench(args: argparse.Namespace) -> int:
+    config = _load_config(args.config)
+    if args.set:
+        config = config.with_overrides(dict(_parse_override(item) for item in args.set))
+    record = run_benchmark(
+        config,
+        account=args.account,
+        burn_rate=args.burn_rate,
+        cache_dir=Path(args.cache_dir),
+        sizes=args.sizes,
+        steps=args.steps,
+        warmup_steps=args.warmup,
+        time_budget_seconds=None if args.minutes <= 0 else args.minutes * 60.0,
+        compile_model=args.compile,
+        allow_dirty=args.allow_dirty,
+    )
+    print(format_record(record))
+
+    output_dir = Path(args.output_dir)
+    stamp = record.date.replace(":", "").replace("-", "")[:15]
+    suffix = "-compiled" if record.compiled else ""
+    gpu = "".join(char if char.isalnum() else "-" for char in record.gpu_type)
+    single = output_dir / f"{stamp}-{record.account}-{gpu}{suffix}.json"
+    output_dir.mkdir(parents=True, exist_ok=True)
+    single.write_text(record.to_json_line() + "\n", encoding="utf-8")
+    append_to_log(output_dir / "benchmark_log.jsonl", record)
+
+    print()
+    print(f"Saved to {single}")
+    print(f"To share this result, add the line below as a new last line of {SHARED_BENCH_LOG}")
+    print("in the repository and commit it:")
+    print()
+    print(record.to_json_line())
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="enos",
@@ -181,6 +241,49 @@ def build_parser() -> argparse.ArgumentParser:
     data_prepare.add_argument("--shards", type=int, nargs="+", metavar="INDEX")
     data_prepare.set_defaults(handler=_data_prepare)
 
+    bench = commands.add_parser(
+        "bench", help="run the G0 benchmark and write a benchmark-log record"
+    )
+    bench.add_argument(
+        "--account", required=True, help="a label for your account, never an email address"
+    )
+    bench.add_argument(
+        "--burn-rate",
+        required=True,
+        type=float,
+        metavar="UNITS_PER_HOUR",
+        help="compute units per hour this runtime burns, as Colab shows it",
+    )
+    bench.add_argument("--config", default="bench", help="a config name or a path (default: bench)")
+    bench.add_argument(
+        "--sizes",
+        type=int,
+        nargs="+",
+        default=list(DEFAULT_SIZES),
+        metavar="N",
+        help="batch sizes to try, in increasing order (sequences per forward pass)",
+    )
+    bench.add_argument("--steps", type=int, default=30, help="timed steps per batch size")
+    bench.add_argument("--warmup", type=int, default=5, help="untimed steps before timing")
+    bench.add_argument(
+        "--minutes", type=float, default=10.0, help="time budget for the sweep; 0 for none"
+    )
+    bench.add_argument("--compile", action="store_true", help="train with torch.compile")
+    bench.add_argument(
+        "--allow-dirty",
+        action="store_true",
+        help="run with uncommitted code changes; the record says so",
+    )
+    bench.add_argument("--cache-dir", default=str(DEFAULT_CACHE_DIR))
+    bench.add_argument("--output-dir", default=str(DEFAULT_BENCH_DIR))
+    bench.add_argument(
+        "--set",
+        action="append",
+        metavar="SECTION.FIELD=VALUE",
+        help="override a config field for this benchmark; may be repeated",
+    )
+    bench.set_defaults(handler=_bench)
+
     return parser
 
 
@@ -194,10 +297,16 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         return int(handler(args))
     except (
-        ConfigError,
-        ManifestError,
+        AccountLabelError,
+        BenchError,
         ChecksumMismatchError,
+        ConfigError,
+        DataError,
         FetchError,
+        ManifestError,
+        MemoryEstimateError,
+        PrecisionMismatchError,
+        ProvenanceError,
         ShardFormatError,
     ) as error:
         print(f"enos: error: {error}", file=sys.stderr)

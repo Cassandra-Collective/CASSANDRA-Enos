@@ -1,0 +1,36 @@
+# The G0 benchmark: the gate G1 model shape (depth 12, width 768) with the
+# GPT-2 vocabulary, trained on the small synthetic corpus so that nothing is
+# downloaded. Throughput and memory do not depend on what the text says.
+#
+# The benchmark overrides the batch size for each size of its sweep and trains
+# only a few steps, so the schedule values below are never reached.
+#
+# bf16 is the run's precision. Mixing is allowed, so a GPU without native bf16
+# (a T4) computes in fp16 and the same config runs unchanged on every GPU.
+
+[meta]
+name = "bench"
+description = "G0 benchmark: the G1 model shape on the synthetic corpus"
+gate = "G0"
+
+[model]
+depth = 12
+context_length = 1024
+
+[tokenizer]
+name = "gpt2"
+vocab_size = 50257
+vocab_hash = "3a4b6223002dad579b85d80ae409ecb3fc2519c7a5e1072261eb26dde9b0b5a0"
+
+[data]
+manifest = "data/synthetic-english/manifest.toml"
+manifest_hash = "77b43180f8eefb7e16ddcd420831cfb56a795489484dd372648c15a5b4ccd841"
+
+[train]
+batch_size = 8
+total_steps = 1000
+precision = "bf16"
+allow_mixed_precision = true
+
+[eval]
+val_tokens = 10240

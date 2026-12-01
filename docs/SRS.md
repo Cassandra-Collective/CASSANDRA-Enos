@@ -147,10 +147,10 @@ The benchmark is gate G0. It tells each member how many tokens one compute unit 
 
 | ID | Requirement | Priority | Verified by |
 | --- | --- | --- | --- |
-| FR-BEN-01 | The benchmark shall train the baseline model for a fixed number of steps and report tokens per second, peak GPU memory and the GPU type. | Must | Demo |
+| FR-BEN-01 | The benchmark shall train the baseline model for a fixed number of steps at each of several batch sizes, stopping at the first size that does not fit, and report tokens per second, peak GPU memory and the GPU type. The headline figures are those of the fastest size that fitted. It shall be able to run with and without `torch.compile`. | Must | Demo |
 | FR-BEN-02 | The benchmark shall take the account's compute-unit burn rate as an input and report tokens per compute unit. | Must | Test |
 | FR-BEN-03 | The benchmark shall run unchanged on a T4, an L4 and an A100, using fp16 where bf16 is not supported. | Must | Demo |
-| FR-BEN-04 | Each run shall append one record to a shared benchmark log: account label, GPU type, date, tokens per second, peak memory, burn rate, tokens per compute unit and code commit. | Must | Inspection |
+| FR-BEN-04 | Each run shall append one record to a shared benchmark log: account label, GPU type, date, tokens per second, peak memory, burn rate, tokens per compute unit and code commit, with every batch size tried and whether the model was compiled. The command writes the record's line; the member commits it to the log in the repository. | Must | Inspection |
 | FR-BEN-05 | A member's full benchmark shall fit in about one hour of GPU time. | Should | Demo |
 
 ### Tokenizer and data (FR-DAT)

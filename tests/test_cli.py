@@ -1,5 +1,6 @@
-"""The ``enos`` commands built so far: config, tokenizer and data."""
+"""The ``enos`` commands built so far: config, tokenizer, data and bench."""
 
+import json
 from pathlib import Path
 
 import pytest
@@ -100,3 +101,55 @@ def test_data_prepare_reports_a_bad_shard_index(
     )  # fmt: skip
     assert code == 2
     assert "no shard 5" in err
+
+
+def test_bench_writes_a_record_and_prints_the_log_line(
+    capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    code, out, _ = run(
+        capsys,
+        "bench", "--account", "member-a", "--burn-rate", "1.71",
+        "--config", "tiny", "--sizes", "2", "4", "--steps", "3", "--warmup", "1",
+        "--allow-dirty", "--set", "model.logit_softcap=12",
+        "--cache-dir", str(tmp_path / "cache"), "--output-dir", str(tmp_path / "bench"),
+    )  # fmt: skip
+    assert code == 0
+    assert "tokens per compute unit" in out
+    assert "registry/benchmark_log.jsonl" in out
+
+    line = out.strip().splitlines()[-1]
+    record = json.loads(line)
+    assert record["account"] == "member-a"
+    assert record["config"] == "tiny"
+    assert record["config_hash"] != Config.named("tiny").canonical_hash(), "the override applied"
+
+    log = tmp_path / "bench" / "benchmark_log.jsonl"
+    assert log.read_text().strip() == line
+    singles = list((tmp_path / "bench").glob("*.json"))
+    assert len(singles) == 1
+    assert "member-a-cpu" in singles[0].name
+
+
+def test_bench_refuses_an_email_address_as_the_account(
+    capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    code, _, err = run(
+        capsys,
+        "bench", "--account", "someone@example.invalid", "--burn-rate", "1.71",
+        "--config", "tiny", "--output-dir", str(tmp_path),
+    )  # fmt: skip
+    assert code == 2
+    assert "never by an email address" in err
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_bench_refuses_a_malformed_override(
+    capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    code, _, err = run(
+        capsys,
+        "bench", "--account", "member-a", "--burn-rate", "1.71",
+        "--config", "tiny", "--set", "no-equals-sign", "--output-dir", str(tmp_path),
+    )  # fmt: skip
+    assert code == 2
+    assert "section.field=value" in err
