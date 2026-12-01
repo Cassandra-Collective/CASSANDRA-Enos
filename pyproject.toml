@@ -1,0 +1,86 @@
+[project]
+name = "cassandra-enos"
+version = "0.1.0"
+description = "Training, relay and evaluation software for the Cassandra Enos language model"
+readme = "README.md"
+# Python 3.12 only (SRS OI-10): it is the Colab runtime line.
+requires-python = ">=3.12,<3.13"
+license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE", "THIRD_PARTY_NOTICES.md"]
+authors = [{ name = "The Cassandra Enos Authors" }]
+# PyTorch is not listed here: its CPU and CUDA builds are different wheels of
+# the same version, so it is installed through one of the two dependency
+# groups below. The project is always run from a git checkout (a run records
+# its code commit), never from a published wheel.
+dependencies = [
+    "numpy>=2.0",
+]
+
+[project.scripts]
+enos = "cassandra_enos.cli:main"
+
+[dependency-groups]
+# Exact PyTorch pin (SRS OI-10, NFR-17). Change it only together with uv.lock,
+# docs/SRS.md and the notebooks, which compare the runtime against it.
+#   cpu:  the CPU-only build, for tests, CI and development (installed by default)
+#   cuda: the standard PyPI build with CUDA, for Colab
+cpu = ["torch==2.10.0"]
+cuda = ["torch==2.10.0"]
+dev = [
+    "mypy>=1.18",
+    "pre-commit>=4.3",
+    "pytest>=8.4",
+    "ruff>=0.14",
+]
+
+[tool.uv]
+default-groups = ["dev", "cpu"]
+conflicts = [[{ group = "cpu" }, { group = "cuda" }]]
+
+[tool.uv.sources]
+torch = [{ index = "pytorch-cpu", group = "cpu" }]
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
+
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/cassandra_enos"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = [
+    "E",   # pycodestyle errors
+    "W",   # pycodestyle warnings
+    "F",   # pyflakes
+    "I",   # import order
+    "N",   # naming
+    "UP",  # modern syntax
+    "B",   # likely bugs
+    "C4",  # comprehensions
+    "SIM", # simplifications
+    "PT",  # pytest style
+    "PTH", # pathlib over os.path
+    "RUF", # ruff's own rules
+]
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+warn_unreachable = true
+files = ["src", "tests"]
+
+[tool.pytest.ini_options]
+minversion = "8.0"
+testpaths = ["tests"]
+addopts = ["-ra", "--strict-markers", "--strict-config"]
+xfail_strict = true

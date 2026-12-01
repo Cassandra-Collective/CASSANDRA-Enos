@@ -327,7 +327,7 @@ The suite that judges the behaviour set is written apart from it and checked aga
 | NFR-14 | Testability | The repository shall carry automated tests that run on a CPU with a tiny model in under ten minutes **(proposed)**, covering checkpoint round-trip, cursor resume, baton rules, config hashing and the release guard. They shall run on every change to the main branch. | Must | Test |
 | NFR-15 | Accounting | Compute units and L4-hours shall be summed per run, per gate and per account from the run log. | Must | Test |
 | NFR-16 | Honest reporting | Every published result shall state the GPU type, hours, tokens, seeds and what was not tested. | Must | Inspection |
-| NFR-17 | Dependencies | Dependencies shall be pinned in a lock file. The Python and PyTorch versions are TBD (OI-10). | Must | Inspection |
+| NFR-17 | Dependencies | Dependencies shall be pinned in a lock file. Python is 3.12 and PyTorch is pinned to 2.10.0 (OI-10, resolved). | Must | Inspection |
 | NFR-18 | Code quality | Code shall pass a formatter, a linter and a type checker on every change **(proposed)**. | Should | Test |
 
 ## Data and interfaces
@@ -428,7 +428,7 @@ None of these has been measured. Each names what changes if it turns out wrong.
 | Dependency | Used for | Note |
 | --- | --- | --- |
 | Google Colab | All GPU work | GPU types, limits and unit prices can change |
-| PyTorch | Model, training, inference | Version TBD (OI-10) |
+| PyTorch | Model, training, inference | Pinned to 2.10.0 in the lock file (OI-10, resolved) |
 | FineWeb and ClimbMix | Pretraining and validation text | Licences to be recorded (NFR-11) |
 | GPT-2 tokenizer | G1 and G2 | Public |
 | nanochat's CORE evaluation and its task data | G3 | MIT; notice kept |
@@ -517,7 +517,7 @@ The first seven come from the roadmap. The last four were found while writing th
 | OI-7 | The rest of the fine-tuning data mix. | FR-FTN-02 | Roadmap |
 | OI-8 | How behaviour-test answers are graded: by the team, by fixed rules, or by a judge model. | FR-FTN-11, G4 | This document |
 | OI-9 | What the chat evaluation is compared with to show no drop, and the tolerance. A fine-tune without the behaviour set is the cleanest comparison and costs one extra fine-tune. | FR-FTN-12, G4 | This document |
-| OI-10 | Python and PyTorch versions, and the config file format. | NFR-17 | This document |
+| OI-10 | Python and PyTorch versions, and the config file format. **Resolved on 1 December 2026:** Python 3.12 only. PyTorch pinned to 2.10.0, the newest version confirmed in a Colab runtime image (2026.04); a notebook installs the pin only when the runtime's version differs. Configs are TOML files. Dependencies are locked with uv. | Nothing | This document |
 | OI-11 | The proposed values to accept or change: two retained checkpoints, a stale limit of three checkpoint intervals, ten-minute CPU tests, safetensors, and the command names. | FR-RLY-04, FR-RLY-07, NFR-14, FR-REP-07 | This document |
 
 These are not open decisions, because the four ablations set them: the Enos corpus, vocabulary size, context length, batch size, which public tricks stay, and whether the n-gram table is used.
