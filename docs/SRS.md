@@ -2,7 +2,7 @@
 
 1 December 2026 · Mert Efe Şensoy
 
-This specification states what the Cassandra Enos software must do to train, evaluate and release the model described in the [Cassandra Enos Roadmap Plan](ROADMAP.md). It is a draft: no code exists yet, and requirements marked TBD wait on open decisions.
+This specification states what the Cassandra Enos software must do to train, evaluate and release the model described in the [Cassandra Enos Roadmap Plan](ROADMAP.md). It is a draft. Implementation has started: [TRACEABILITY.md](TRACEABILITY.md) shows which requirements are built and which test covers each. Nothing has been run on Colab hardware yet, and requirements marked TBD wait on open decisions.
 
 ## Introduction
 
@@ -219,7 +219,7 @@ A session that dies leaves the baton held. The baton turns stale when its heartb
 | FR-RLY-10 | If the latest checkpoint fails verification, the system shall fall back to the previous verified checkpoint and record the fallback. | Must | Test |
 | FR-RLY-11 | The system shall refuse to resume a run on a GPU whose precision mode differs from the run's, unless the run's config allows it. A T4 segment in fp16 is then never mixed into a bf16 run by accident. | Must | Test |
 | FR-RLY-12 | Each segment shall append one line to the run log: account label, GPU type, start and end step, tokens per second, compute units used, start and end time, and the reason it stopped. | Must | Inspection |
-| FR-RLY-13 | All access to checkpoints, the baton and the run log shall go through one storage interface. The backend is TBD (OI-2). | Must | Inspection |
+| FR-RLY-13 | All access to checkpoints, the baton and the run log shall go through one storage interface. The team's backend is a private Hugging Face repository (OI-2, resolved); a local-folder backend serves tests. | Must | Inspection |
 | FR-RLY-14 | A segment shall stop itself before the Colab session limit, on a time budget set at its start that leaves room to upload the final checkpoint. | Should | Demo |
 | FR-RLY-15 | When the schedule's last step is reached, the run shall be marked complete and its baton closed. A completed run cannot be claimed. | Must | Test |
 | FR-RLY-16 | A relay acceptance test shall train one small run as four segments and compare it with an uninterrupted run of the same seed. It passes if the final validation losses differ by no more than the spread between seeds. | Must | Analysis |
@@ -316,7 +316,7 @@ The suite that judges the behaviour set is written apart from it and checked aga
 | NFR-03 | Portability | Every entry point shall run on Colab T4, L4 and A100 runtimes with stock PyTorch and no compiled extension of the project's own. | Must | Demo |
 | NFR-04 | Memory | The Enos training config shall fit within the 22.5 GB usable on an L4, shown by a short run before pretraining starts. | Must | Demo |
 | NFR-05 | Fault tolerance | An unplanned session end shall lose no more than one checkpoint interval of training. | Must | Demo |
-| NFR-06 | Storage | The checkpoint store shall hold the retained checkpoints of the flagship run and every gate checkpoint. At an estimated 7–9 GB per flagship checkpoint, the total is sized once the backend is chosen (OI-2). | Must | Analysis |
+| NFR-06 | Storage | The checkpoint store shall hold the retained checkpoints of the flagship run and every gate checkpoint. At an estimated 7–9 GB per flagship checkpoint, the total has still to be sized against the quota of the Hugging Face repository chosen under OI-2. | Must | Analysis |
 | NFR-07 | Secrets | No credential shall be committed to the repository or left in a notebook's saved output. Tokens shall be read from Colab's secret store or the environment, and the repository shall be scanned for secrets on every change. | Must | Test |
 | NFR-08 | Access | Write access to the checkpoint store and to the repository's main branch shall be limited to the four team members. | Must | Inspection |
 | NFR-09 | Safe loading | Checkpoints shall be loaded only from the team's store, after a checksum match, and in a way that cannot execute code from the file. | Must | Test |
@@ -433,7 +433,7 @@ None of these has been measured. Each names what changes if it turns out wrong.
 | GPT-2 tokenizer | G1 and G2 | Public |
 | nanochat's CORE evaluation and its task data | G3 | MIT; notice kept |
 | Chat fine-tuning and evaluation data | G4 | nanochat's pipeline uses SmolTalk, ARC, GSM8K, HumanEval and MMLU. The Enos mix is TBD (OI-7) |
-| Checkpoint store backend | Relay | TBD (OI-2) |
+| Checkpoint store backend | Relay | A private Hugging Face repository (OI-2, resolved). Not yet built or tried |
 | Open-weight generator model | Behaviour set | TBD (OI-6) |
 
 ## Verification and acceptance: gate criteria and traceability
@@ -509,7 +509,7 @@ The first seven come from the roadmap. The last four were found while writing th
 | ID | Issue | Blocks | From |
 | --- | --- | --- | --- |
 | OI-1 | Each account's real compute units per month, and its burn rate per GPU type. | FR-BEN-02, NFR-15 | Roadmap |
-| OI-2 | The checkpoint store backend: a private Hugging Face repository or a shared Drive. To be judged on capacity, upload speed from Colab, and whether it offers a conditional write. | FR-RLY-06, FR-RLY-13, NFR-06 | Roadmap |
+| OI-2 | The checkpoint store backend: a private Hugging Face repository or a shared Drive. **Resolved on 1 December 2026:** a private Hugging Face repository, built behind the storage interface after the local-folder backend passes the relay tests. Still to be measured on the real repository: capacity against the account quota, upload speed from Colab, and the conditional write. | NFR-06 until the capacity is sized | Roadmap |
 | OI-3 | Workstream owners. | Every requirement group | Roadmap |
 | OI-4 | The split of hours between members and gates. | NFR-15 | Roadmap |
 | OI-5 | Behaviour-test pass lines for each category. | FR-FTN-10, G4 | Roadmap |
@@ -526,15 +526,15 @@ These are not open decisions, because the four ablations set them: the Enos corp
 
 ### Not verified
 
-- No code exists. No requirement here has been tested, and this document has been checked only by reading it against the roadmap.
+- Implementation has started. [TRACEABILITY.md](TRACEABILITY.md) lists what is built and tested, and every test so far runs on a CPU. No requirement has been verified on Colab hardware, and this document has been checked only by reading it against the roadmap.
 - Every hour estimate and gate figure is carried from the roadmap. The roadmap scales public 8×H100 records by nominal throughput, and nothing has been measured on an L4.
 - Whether the Enos config fits a 22.5 GB L4 is not verified.
 - That the G1 and G2 lines are defined on FineWeb with the GPT-2 tokenizer is from memory, to be confirmed in modded-nanogpt's code.
 - nanochat's licence and script layout were read from its repository page on 1 December 2026. Its CORE script was not read line by line, so the work needed to port it is unknown.
-- Whether a Hugging Face repository commit can be made conditional on its parent commit, and whether Drive has any equivalent, is from memory and not confirmed. FR-RLY-06 depends on the answer.
+- The Hugging Face client library documents a `parent_commit` argument that makes a commit fail when the branch has moved. This was read in the documentation for library versions 0.9 to 0.17 on 1 December 2026. It is not confirmed for the current version and has not been tried. FR-RLY-06 depends on it.
 - The 7–9 GB checkpoint size is the roadmap's estimate and not a measurement.
 - No dataset licence and no generator licence has been checked.
-- The diagrams show the intended design. They do not describe existing code.
+- The diagrams show the intended design. Most of what they show is not built yet.
 
 ### Sources
 

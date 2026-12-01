@@ -15,7 +15,7 @@ Cassandra Enos is a dense language model to be trained on pooled student Colab G
 | End state | A small chat model with a light alignment pass |
 | Estimated compute | 215–410 L4-hours, about two to four pooled months |
 | Home | A repository dedicated to Cassandra Enos |
-| Status | Planning. Nothing has been run or timed |
+| Status | The software is under construction. Nothing has been run or timed on a GPU |
 | Name | Enos is the ancient Greek word for [year](https://atlas.perseus.tufts.edu/dictionaries/entry/urn:cite2:scaife-viewer:dictionary-entries.atlas_v1:lsj-35980). A later generation would be written Cassandra Enos 2 |
 
 ## Starting point
@@ -167,10 +167,10 @@ Five things are deliberately left out of this model.
 
 ## Open questions
 
-Seven questions are open, and none blocks the first benchmark.
+Six questions are open and one is settled. None blocks the first benchmark.
 
 - [ ] Each account's real compute units and L4-hours, measured at G0
-- [ ] Checkpoint store: a private Hugging Face repo or a shared Drive folder
+- [x] Checkpoint store: a private Hugging Face repository, decided on 1 December 2026. Not yet built or tried
 - [ ] An owner for each workstream
 - [ ] The split of hours between ablations and gate runs
 - [ ] Pass lines for the behaviour test

@@ -82,7 +82,7 @@ The job is to make them runnable and to say exactly how to run them.
 | CI | GitHub Actions, `.github/workflows/ci.yml` |
 | Package | import name `cassandra_enos`, distribution `cassandra-enos`, command `enos` |
 | Copyright line | The Cassandra Enos Authors |
-| Checkpoint store (OI-2) | A Hugging Face backend is to be built behind the storage interface, after the local-folder backend passes the relay tests. The SRS is updated in the commit that adds it |
+| Checkpoint store (OI-2) | A private Hugging Face repository, built behind the storage interface after the local-folder backend passes the relay tests |
 
 ## Commands
 
