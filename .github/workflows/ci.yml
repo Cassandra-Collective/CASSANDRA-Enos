@@ -1,0 +1,53 @@
+# Runs on every change to main and on every pull request (SRS NFR-14).
+# Everything here is CPU-only: the lock-file check, formatter, linter, type
+# checker, secret scan (NFR-07, NFR-17, NFR-18) and the CPU tests.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: Checks and CPU tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      # A missing secret scanner fails the tests here instead of skipping them.
+      ENOS_REQUIRE_SECRET_SCAN: "1"
+    steps:
+      - name: Check out the full history (the secret scan reads every commit)
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+
+      - name: Install Go (builds the pinned gitleaks)
+        uses: actions/setup-go@v5
+        with:
+          go-version: stable
+          cache: false
+
+      - name: Install the locked environment (Python 3.12, CPU build of PyTorch)
+        run: uv sync --frozen
+
+      - name: Lock file, formatter, linter, type checker, secret scan
+        run: scripts/check.sh --no-tests
+
+      - name: CPU tests (ten-minute budget, NFR-14)
+        timeout-minutes: 10
+        run: uv run --frozen pytest
