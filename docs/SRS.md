@@ -19,7 +19,7 @@ It does not cover mixture-of-experts models, pooled parallel training, reinforce
 ### Decisions this specification rests on
 
 - **New codebase.** The code is written new in the Cassandra Enos repository. Public recipes (modded-nanogpt, nanochat) are references, not a fork.
-- **One reused part.** The CORE evaluation is reused or ported from nanochat, which is MIT-licensed, with its notice kept.
+- **One reused part.** The CORE evaluation is reused or ported from nanochat, which is MIT-licensed, with its notice kept. It is the only code taken from another project. OpenAI's GPT-2 vocabulary files, which are data and not code, are kept in the repository with their notice.
 - **Licence.** The repository is Apache-2.0.
 - **Roadmap decisions stand.** The dense architecture, the five gates, relay training and the post-training plan are as the roadmap sets them.
 
@@ -404,7 +404,7 @@ Every read and write of the checkpoint store goes through these five operations,
 | C-2 | **Compute.** The working figure is 100–120 L4-hours a month, pooled across four accounts. The roadmap totals about 215–410 L4-hours. |
 | C-3 | **Sessions.** A Colab session can end without warning and has a time limit. Nothing on the session's disk survives it. |
 | C-4 | **No special kernels.** No FP8, Flash Attention 3 or custom GPU kernels. |
-| C-5 | **Codebase.** New code. The CORE evaluation is the only part reused from another project. |
+| C-5 | **Codebase.** New code. The CORE evaluation is the only code reused from another project. The GPT-2 vocabulary files are kept in the repository with their notice. |
 | C-6 | **Licence.** Apache-2.0 for the repository. |
 | C-7 | **Language.** English only. |
 | C-8 | **Team.** Four people. Any one of them must be able to take a relay turn without help from the others. |
@@ -430,7 +430,8 @@ None of these has been measured. Each names what changes if it turns out wrong.
 | Google Colab | All GPU work | GPU types, limits and unit prices can change |
 | PyTorch | Model, training, inference | Pinned to 2.10.0 in the lock file (OI-10, resolved) |
 | FineWeb and ClimbMix | Pretraining and validation text | Licences to be recorded (NFR-11) |
-| GPT-2 tokenizer | G1 and G2 | Public |
+| GPT-2 tokenizer | G1 and G2 | OpenAI's vocabulary files are kept in the repository under their Modified MIT licence and checked against pinned hashes on load. Encoding is done by the tiktoken library |
+| NumPy, safetensors, tiktoken | Token shards, checkpoint tensors, byte-pair encoding | Pinned in the lock file |
 | nanochat's CORE evaluation and its task data | G3 | MIT; notice kept |
 | Chat fine-tuning and evaluation data | G4 | nanochat's pipeline uses SmolTalk, ARC, GSM8K, HumanEval and MMLU. The Enos mix is TBD (OI-7) |
 | Checkpoint store backend | Relay | A private Hugging Face repository (OI-2, resolved). Not yet built or tried |
