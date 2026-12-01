@@ -161,7 +161,10 @@ def generate(out_dir: Path) -> None:
             f'sha256 = "{digest}"',
             f"size_bytes = {size}",
         ]
-    (out_dir / "manifest.toml").write_text("\n".join(manifest) + "\n", encoding="ascii")
+    # newline="\n": the same bytes on every platform, so the checksums hold.
+    (out_dir / "manifest.toml").write_text(
+        "\n".join(manifest) + "\n", encoding="ascii", newline="\n"
+    )
 
 
 if __name__ == "__main__":

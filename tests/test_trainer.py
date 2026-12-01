@@ -2,6 +2,8 @@
 
 import json
 import math
+import os
+import shutil
 from typing import Any
 
 import pytest
@@ -327,6 +329,10 @@ def test_schedule_position_comes_from_the_step_not_from_the_session(
     assert resumed == {step: value for step, value in expected.items() if step > 12}
 
 
+@pytest.mark.skipif(
+    os.name == "nt" and shutil.which("cl") is None,
+    reason="torch.compile on Windows needs the Microsoft C++ compiler (cl), which is not on PATH",
+)
 def test_a_compiled_model_trains_the_same_run_and_saves_the_same_state(
     make_trainer: TrainerFactory, quick: Config
 ) -> None:

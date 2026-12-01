@@ -338,5 +338,5 @@ def read_log(path: Path) -> list[BenchRecord]:
 
 def append_to_log(path: Path, record: BenchRecord) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("a", encoding="utf-8") as handle:
+    with path.open("a", encoding="utf-8", newline="\n") as handle:
         handle.write(record.to_json_line() + "\n")

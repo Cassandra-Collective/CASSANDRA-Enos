@@ -87,7 +87,8 @@ def registering_commit(path: Path, root: Path | None = None) -> str:
     """
     root = root or repo_root()
     relative = path.resolve().relative_to(root.resolve())
-    if str(relative) in read_code_state(root).dirty_paths:
+    # git reports paths with forward slashes on every platform.
+    if relative.as_posix() in read_code_state(root).dirty_paths:
         raise PassLineError(f"pass line {relative} has uncommitted changes; commit it first")
     commit = commit_of_path(relative, root)
     if not commit:

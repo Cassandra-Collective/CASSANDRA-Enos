@@ -47,6 +47,9 @@ Read these before changing anything:
 - The model is called Cassandra Enos. Do not invent other model or tier names.
 - Keep `docs/TRACEABILITY.md` current: one row per requirement ID in scope,
   with its status (not started, implemented, tested) and the test that covers it.
+- Each reviewed piece of work gets a document in `docs/implementations/`,
+  named `YYYY-MM-DD-<slug>.md` and written from `_TEMPLATE.md`: the problem,
+  what changed, how, the decisions and who made them, and how it was verified.
 - Commit in small steps, with messages that name the requirement IDs covered.
 - Commits are authored only as `mertefesensoy
   <mertefesensoy@users.noreply.github.com>`. Never add a co-author line, a
@@ -163,6 +166,11 @@ uv run pytest           # the CPU tests only
 uv run ruff format .    # apply the formatter
 ```
 
+On Windows, run `scripts/check.sh` from Git Bash, not from PowerShell, where
+`bash` can be the WSL launcher. `uv run pytest` works from either. The
+`torch.compile` test is skipped on Windows unless the Microsoft C++ compiler
+is on PATH. `.gitattributes` keeps every checkout on Unix line endings.
+
 PyTorch is installed through one of two dependency groups that cannot be
 combined: `cpu` (the default, for tests and CI) and `cuda` (for Colab). To
 change the pin, edit both groups in `pyproject.toml`, run `uv lock`, and update
@@ -172,6 +180,7 @@ change the pin, edit both groups in `pyproject.toml`, run `uv lock`, and update
 
 ```
 docs/                 ROADMAP, SRS, diagrams, TRACEABILITY, G0_BENCHMARK
+docs/implementations/ one document per reviewed piece of work, and its template
 configs/              named configs: tiny (tests), bench (G0), g1, g2, enos (provisional)
 notebooks/            g0_benchmark.ipynb; committed without outputs
 registry/             benchmark_log.jsonl, the shared benchmark log

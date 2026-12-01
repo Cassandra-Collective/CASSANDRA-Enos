@@ -1,0 +1,13 @@
+# Line endings are Unix (LF) in every checkout, on every platform.
+#
+# Without this, Git for Windows with core.autocrlf=true rewrites every text
+# file with CRLF on checkout. The shell scripts then fail, and the corpus
+# shards, the dataset manifest and the GPT-2 vocabulary no longer match their
+# recorded checksums (FR-DAT-01, FR-DAT-05).
+* text=auto eol=lf
+
+# Files whose bytes are checksummed are never converted, whatever they hold.
+data/** -text
+src/cassandra_enos/tokenizer/assets/** -text
+
+*.png binary

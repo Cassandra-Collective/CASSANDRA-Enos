@@ -58,7 +58,7 @@ class JsonlSink:
         self._path = path
 
     def log(self, record: Record) -> None:
-        with self._path.open("a", encoding="utf-8") as handle:
+        with self._path.open("a", encoding="utf-8", newline="\n") as handle:
             handle.write(json.dumps(record, sort_keys=True) + "\n")
 
 

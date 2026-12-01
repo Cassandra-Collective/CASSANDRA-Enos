@@ -185,7 +185,7 @@ def _bench(args: argparse.Namespace) -> int:
     gpu = "".join(char if char.isalnum() else "-" for char in record.gpu_type)
     single = output_dir / f"{stamp}-{record.account}-{gpu}{suffix}.json"
     output_dir.mkdir(parents=True, exist_ok=True)
-    single.write_text(record.to_json_line() + "\n", encoding="utf-8")
+    single.write_text(record.to_json_line() + "\n", encoding="utf-8", newline="\n")
     append_to_log(output_dir / "benchmark_log.jsonl", record)
 
     print()

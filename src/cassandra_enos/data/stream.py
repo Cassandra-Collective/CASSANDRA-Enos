@@ -85,6 +85,9 @@ class SequenceStream:
                 empty_in_a_row += 1
                 if empty_in_a_row >= self._n_shards:
                     raise DataError(f"no train shard holds a full sequence of {length} tokens")
+            # Let go of the shard being left before the store deletes it:
+            # Windows cannot delete a file that is still memory-mapped.
+            del tokens
             self._next_shard()
             # Only the shard being read stays on the session's disk (FR-DAT-09).
             self._store.retain(self.split, {self._shard})

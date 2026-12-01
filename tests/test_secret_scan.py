@@ -36,9 +36,29 @@ def require_scanner() -> None:
     pytest.skip("gitleaks is not installed and Go is not available to build it")
 
 
+def scan_command() -> list[str]:
+    """How to start the scan script on this platform.
+
+    Linux and macOS execute the script itself. Windows cannot, so there it is
+    handed to the bash that ships with Git for Windows. The ``bash`` on a
+    Windows PATH is not used, because it can be the WSL launcher.
+    """
+    if os.name != "nt":
+        return [str(SCAN)]
+    git = shutil.which("git")
+    # git.exe sits in <Git>/cmd or <Git>/<toolchain>/bin; bash is <Git>/bin/bash.exe.
+    for folder in list(Path(git).resolve().parents)[:3] if git else []:
+        bash = folder / "bin" / "bash.exe"
+        if bash.is_file():
+            return [str(bash), str(SCAN)]
+    if os.environ.get("ENOS_REQUIRE_SECRET_SCAN") == "1":
+        pytest.fail("the bash of Git for Windows is required to run the scan script")
+    pytest.skip("the bash of Git for Windows was not found, so the scan script cannot run")
+
+
 def scan_directory(path: Path) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
-        [str(SCAN), "--dir", str(path)],
+        [*scan_command(), "--dir", str(path)],
         capture_output=True,
         text=True,
         check=False,
@@ -74,5 +94,7 @@ def test_scan_passes_clean_files(tmp_path: Path) -> None:
 
 
 def test_scan_of_the_repository_history_is_clean() -> None:
-    result = subprocess.run([str(SCAN)], capture_output=True, text=True, check=False, timeout=600)
+    result = subprocess.run(
+        scan_command(), capture_output=True, text=True, check=False, timeout=600
+    )
     assert result.returncode == 0, result.stdout + result.stderr
