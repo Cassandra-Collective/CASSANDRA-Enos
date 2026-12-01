@@ -15,6 +15,7 @@ trained, and nothing here has been timed on a GPU.
 | [docs/ROADMAP.md](docs/ROADMAP.md) | What the project is, its gates and the reasons behind them |
 | [docs/SRS.md](docs/SRS.md) | The software requirements. This is the specification |
 | [docs/TRACEABILITY.md](docs/TRACEABILITY.md) | Each requirement in scope, its status and the test that covers it |
+| [docs/G0_BENCHMARK.md](docs/G0_BENCHMARK.md) | How a team member runs the G0 benchmark on Colab |
 | [CLAUDE.md](CLAUDE.md) | Working rules for anyone, human or AI, who changes this repository |
 
 ## Set up
@@ -50,6 +51,13 @@ uv run enos tokenizer gpt2 --encode "hello world"
 ```bash
 uv run enos data prepare data/synthetic-english/manifest.toml --tokenizer byte
 ```
+
+```bash
+uv run enos bench --account member-a --burn-rate 1 --config tiny --sizes 2 4 8
+```
+
+The last command is the G0 benchmark on a CPU with the tiny model. To run the
+real one on Colab, see [docs/G0_BENCHMARK.md](docs/G0_BENCHMARK.md).
 
 Training is driven from Python for now; the one-command relay turn comes with
 the relay layer. The tests in `tests/test_trainer.py` show the trainer in use.

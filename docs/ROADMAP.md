@@ -73,13 +73,15 @@ Cassandra Enos is a dense transformer built on the public speedrun backbone. The
 - Excluded: FP8, Flash Attention 3 and custom kernels, which the current records rely on and an L4 cannot run.
 - One size dial: depth sets the model size, as in [nanochat](https://github.com/karpathy/nanochat), so one recipe scales from the G1 model to the flagship.
 
-**Sizes by gate.** Weights, gradients and momentum take about 12 bytes per parameter, so a model near one billion parameters needs about 12 GB before activations. That is arithmetic, not a measurement.
+**Sizes by gate.** A class is defined by the model's shape, not by its parameter count. The totals below are larger than the GPT-2 models they are named after, because the baseline has untied input and output embeddings and three value-embedding tables, each the size of the vocabulary times the width. The counts are exact for the configs in the repository and were computed, not measured on a GPU.
+
+Weights, gradients and momentum take about 12 bytes per parameter, so a model near one billion parameters needs about 12 GB before activations. That is arithmetic, not a measurement.
 
 | Gate | Model class | Note |
 | --- | --- | --- |
-| G1 | GPT-2 Small class, about 124M parameters | The size the 3.28 line is defined on |
-| G2 | GPT-2 Medium class, about 350M parameters | The size the 2.92 line is defined on |
-| G3, Cassandra Enos | nanochat's current GPT-2-grade recipe uses depth 24 to 26 | Whether that fits a 22.5 GB L4 at a usable batch size is the first thing to measure |
+| G1 | GPT-2 Small class by shape: depth 12, width 768. 84.9M parameters in the transformer blocks and 277.9M in total | OpenAI's GPT-2 Small has 124M parameters; its validation loss is the 3.28 line |
+| G2 | GPT-2 Medium class by width: depth 16, width 1,024 under the one-dial rule. 201.3M parameters in the blocks and 458.6M in total | OpenAI's GPT-2 Medium has 350M parameters in 24 layers of the same width; its validation loss is the 2.92 line. The depth is confirmed when G2 is prepared |
+| G3, Cassandra Enos | nanochat's current GPT-2-grade recipe uses depth 24 to 26. At depth 24 with a 32,768-token vocabulary the count is 931.1M | Whether that fits a 22.5 GB L4 at a usable batch size is the first thing to measure |
 
 **Ablations before G2.** Four ablations run on a GPT-2 Small-size model, compared at equal L4-hours, in dependency order. Hour figures assume one L4-hour per run and are estimates; together they come to 35–53 hours.
 

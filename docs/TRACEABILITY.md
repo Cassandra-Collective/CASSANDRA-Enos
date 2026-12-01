@@ -21,9 +21,9 @@ Milestones: 1 foundation, 2 core, 3 benchmark, 4 relay.
 
 | ID | Requirement, in short | SRS verifies by | Milestone | Status | Covered by |
 | --- | --- | --- | --- | --- | --- |
-| NFR-07 | No credentials in the repository or in notebook output; scan on every change | Test | 1 | tested | `tests/test_secret_scan.py`; `tests/test_repo_hygiene.py::test_committed_notebooks_carry_no_saved_output`; CI step "secret scan". Reading tokens from Colab's secret store is not built yet (milestone 4, with the first backend that needs a token) |
+| NFR-07 | No credentials in the repository or in notebook output; scan on every change | Test | 1 | tested | `tests/test_secret_scan.py`; `tests/test_repo_hygiene.py::test_committed_notebooks_carry_no_saved_output`; `tests/test_colab.py::test_a_notebook_holds_no_credential_and_no_email_address`; CI step "secret scan". Reading tokens from Colab's secret store is not built yet (milestone 4, with the first backend that needs a token) |
 | NFR-11 | Apache-2.0; third-party notices kept; dataset and generator licences recorded before use | Inspection | 1 | implemented | `LICENSE`, `NOTICE`, `THIRD_PARTY_NOTICES.md`; `tests/test_repo_hygiene.py::test_licence_is_the_official_apache_2_0_text`; a manifest without a licence is refused (`tests/test_data.py::test_a_dataset_without_a_recorded_licence_is_refused`). The GPT-2 vocabulary's licence is recorded. No FineWeb or ClimbMix licence is recorded yet because neither is used yet |
-| NFR-14 | CPU tests with a tiny model in under ten minutes, on every change to main | Test | 1 to 4 | implemented | `.github/workflows/ci.yml` runs the suite with a ten-minute limit; the suite takes under a minute on 4 CPU cores. Covered so far: config hashing (`tests/test_config.py`), cursor resume (`tests/test_data.py`), snapshot round-trip and exact resume (`tests/test_trainer.py`). Checkpoint storage and baton rules arrive with milestone 4. The release guard is out of scope for this build |
+| NFR-14 | CPU tests with a tiny model in under ten minutes, on every change to main | Test | 1 to 4 | implemented | `.github/workflows/ci.yml` runs the suite with a ten-minute limit; the suite takes about a minute on 4 CPU cores, and its first run on GitHub passed. Covered so far: config hashing (`tests/test_config.py`), cursor resume (`tests/test_data.py`), snapshot round-trip and exact resume (`tests/test_trainer.py`). Checkpoint storage and baton rules arrive with milestone 4. The release guard is out of scope for this build |
 | NFR-17 | Dependencies pinned in a lock file | Inspection | 1 | tested | `uv.lock`; `tests/test_repo_hygiene.py` pin tests; `uv lock --check` in `scripts/check.sh` |
 | NFR-18 | Formatter, linter and type checker on every change | Test | 1 | tested | `scripts/check.sh` (ruff format, ruff check, mypy strict), run by CI and by pre-commit |
 
@@ -70,11 +70,11 @@ Milestones: 1 foundation, 2 core, 3 benchmark, 4 relay.
 
 | ID | Requirement, in short | SRS verifies by | Milestone | Status | Covered by |
 | --- | --- | --- | --- | --- | --- |
-| FR-BEN-01 | Train the baseline for fixed steps; report tokens per second, peak memory, GPU type | Demo | 3 | not started | |
-| FR-BEN-02 | Take the burn rate as input; report tokens per compute unit | Test | 3 | not started | |
-| FR-BEN-03 | Run unchanged on T4, L4 and A100; fp16 where bf16 is not supported | Demo | 3 | not started | |
-| FR-BEN-04 | Append one record per run to a shared benchmark log | Inspection | 3 | not started | |
-| FR-BEN-05 | A member's full benchmark fits in about one hour | Demo | 3 | not started | |
+| FR-BEN-01 | Train the baseline for fixed steps; report tokens per second, peak memory, GPU type | Demo | 3 | tested | `tests/test_bench.py::test_the_benchmark_times_each_size_and_reports_the_fastest`, `::test_the_sweep_stops_at_the_first_size_that_does_not_fit` (out of memory is simulated). The benchmark model was trained for a few steps on a CPU. The demo on a GPU is outstanding: no speed or memory figure exists yet |
+| FR-BEN-02 | Take the burn rate as input; report tokens per compute unit | Test | 3 | tested | `tests/test_bench.py::test_tokens_per_compute_unit_follows_from_the_burn_rate`; `--burn-rate` is a required input of `enos bench` |
+| FR-BEN-03 | Run unchanged on T4, L4 and A100; fp16 where bf16 is not supported | Demo | 3 | implemented | The same config resolves to bf16 on an L4 or A100 and fp16 on a T4: `tests/test_bench.py::test_the_same_config_is_accepted_on_every_gpu_type`, checked with described devices and no training. Nothing has run on any GPU, and the fp16 path with loss scaling has never executed |
+| FR-BEN-04 | Append one record per run to a shared benchmark log | Inspection | 3 | tested | `tests/test_bench.py::test_a_benchmark_record_carries_every_required_field`, `::test_the_shared_benchmark_log_in_the_repository_is_valid`; `tests/test_cli.py::test_bench_writes_a_record_and_prints_the_log_line`. `registry/benchmark_log.jsonl` is empty until members add their lines |
+| FR-BEN-05 | A member's full benchmark fits in about one hour | Demo | 3 | implemented | Each pass has a time budget (10 minutes plain, 15 compiled): `tests/test_bench.py::test_the_time_budget_bounds_the_sweep`. Whether three GPU types fit in about an hour is unknown until it is run |
 
 ## Evaluation
 
@@ -115,11 +115,11 @@ Milestones: 1 foundation, 2 core, 3 benchmark, 4 relay.
 | --- | --- | --- | --- | --- | --- |
 | NFR-01 | Reproducibility: two identical runs agree within the seed spread | Analysis | 4 | implemented | On a CPU the same config and seed give bit-identical weights: `tests/test_trainer.py::test_the_same_seed_reproduces_and_another_seed_differs`. The requirement itself is an analysis of GPU runs, which is outstanding |
 | NFR-02 | Resume fidelity: a relayed run matches an uninterrupted one within the seed spread | Analysis | 4 | not started | |
-| NFR-03 | Runs on Colab T4, L4 and A100 with stock PyTorch | Demo | 2 to 4 | implemented | No compiled extension: `tests/test_model.py::test_the_model_code_uses_stock_pytorch_only`. Nothing has run on a T4, L4 or A100 |
+| NFR-03 | Runs on Colab T4, L4 and A100 with stock PyTorch | Demo | 2 to 4 | implemented | No compiled extension: `tests/test_model.py::test_the_model_code_uses_stock_pytorch_only`. `notebooks/g0_benchmark.ipynb` and `tools/colab_install.py` are checked for form and for their install decisions in `tests/test_colab.py`. Nothing has run on a T4, L4 or A100, and the notebook has never been opened on Colab |
 | NFR-04 | The Enos config fits 22.5 GB on an L4 | Demo | 2 | not started | `enos config show enos --gpu-memory-gb 22.5` gives an uncalibrated estimate only. The short proving run on an L4 is outstanding, and the Enos config is provisional |
 | NFR-05 | An unplanned session end loses at most one checkpoint interval | Demo | 4 | not started | |
 | NFR-09 | Safe loading: from the team's store, after a checksum match, without executing code | Test | 4 | implemented | Weights and optimizer state are safetensors and everything else is JSON, with no pickle: `tests/test_support.py::test_saved_tensors_are_not_pickle_and_garbage_does_not_load`. Loading only from the store after a checksum match arrives with milestone 4 |
-| NFR-10 | Accounts identified by label, never by email address | Inspection | 3 and 4 | not started | |
+| NFR-10 | Accounts identified by label, never by email address | Inspection | 3 and 4 | implemented | An account is named by a validated label and an email address is refused: `tests/test_bench.py::test_an_email_address_is_never_accepted_as_an_account`. The run log and baton use the same check in milestone 4 |
 | NFR-12 | A relay turn is one notebook and one command | Demo | 4 | not started | |
 | NFR-13 | Step, loss, tokens per second, memory, time to next checkpoint and budget left are visible | Demo | 2 and 4 | implemented | The log line carries step, loss, tokens per second, memory, time to the next checkpoint and budget left: `tests/test_trainer.py::test_log_records_carry_what_a_member_watches`. Seeing it during a Colab segment is outstanding |
 | NFR-15 | Compute units and L4-hours summed per run, gate and account from the run log | Test | 4 | not started | |

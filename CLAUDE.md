@@ -87,6 +87,10 @@ The job is to make them runnable and to say exactly how to run them.
 | FineWeb source and G1, G2 pass lines | Decided and registered when G1 is prepared. Until then `g1` and `g2` are provisional |
 | Enos config | Provisional placeholders (depth 24, 32,768 tokens). It cannot train |
 | Memory check (FR-MOD-09) | Refuses by default; an explicit override is allowed and must be recorded |
+| Model class | Defined by shape (depth and width), not by parameter count. Depth 12 is 277.9M parameters in total, depth 16 is 458.6M |
+| G0 benchmark | Sweeps batch sizes per GPU and reports the fastest that fits; runs with and without `torch.compile`. A member commits the record's line to `registry/benchmark_log.jsonl` |
+| `torch.compile` | Optional, off by default, not in the config hash. Snapshots always come from the plain model |
+| Pushing | The owner asked for each finished milestone to be pushed to `main` |
 | Checkpoint store (OI-2) | A private Hugging Face repository, built behind the storage interface after the local-folder backend passes the relay tests |
 
 ## Commands
@@ -106,8 +110,10 @@ change the pin, edit both groups in `pyproject.toml`, run `uv lock`, and update
 ## Layout
 
 ```
-docs/                 ROADMAP, SRS, diagrams, TRACEABILITY
-configs/              named configs: tiny (tests), g1, g2, enos (provisional)
+docs/                 ROADMAP, SRS, diagrams, TRACEABILITY, G0_BENCHMARK
+configs/              named configs: tiny (tests), bench (G0), g1, g2, enos (provisional)
+notebooks/            g0_benchmark.ipynb; committed without outputs
+registry/             benchmark_log.jsonl, the shared benchmark log
 data/synthetic-english/  the small generated corpus that tests train on
 src/cassandra_enos/
   config.py           schema, TOML loading, canonical hash
@@ -119,9 +125,11 @@ src/cassandra_enos/
   run.py              everything checked before a run may start
   state.py            tensors and JSON for checkpoints, no pickle
   eval/               validation loss, pass lines, result records
+  bench.py            the G0 benchmark: a batch-size sweep driving the trainer
+  accounts.py         account labels; an email address is refused
   device.py, provenance.py, clock.py, metrics.py, cli.py
 tests/                CPU tests, one file per module
-tools/                make_synthetic_corpus.py
+tools/                make_synthetic_corpus.py, colab_install.py
 scripts/              check.sh, secret_scan.sh
 .github/workflows/    CI
 ```

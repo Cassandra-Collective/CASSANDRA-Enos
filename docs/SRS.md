@@ -172,7 +172,7 @@ The benchmark is gate G0. It tells each member how many tokens one compute unit 
 
 | ID | Requirement | Priority | Verified by |
 | --- | --- | --- | --- |
-| FR-MOD-01 | The model shall be a dense decoder-only transformer whose size is set by one depth value, with width and head count derived from it by a rule in the config. The G1, G2 and Enos sizes shall be named configs. | Must | Test |
+| FR-MOD-01 | The model shall be a dense decoder-only transformer whose size is set by one depth value, with width and head count derived from it by a rule in the config. The G1, G2 and Enos sizes shall be named configs. A size class is defined by depth and width, not by parameter count. | Must | Test |
 | FR-MOD-02 | The baseline shall include rotary position embeddings, QK-norm, RMSNorm, ReLU² MLPs, untied input and output embeddings, zero-initialised projections, value embeddings and a logit soft-cap. | Must | Inspection |
 | FR-MOD-03 | Each of those components shall be switchable by config, so that an ablation changes a config and not code. | Must | Test |
 | FR-MOD-04 | The model shall not depend on FP8, Flash Attention 3 or custom GPU kernels. It shall run on stock PyTorch attention. | Must | Inspection |
