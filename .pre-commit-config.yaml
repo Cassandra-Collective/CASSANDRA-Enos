@@ -1,0 +1,32 @@
+# Runs the project's own pinned tools, so a commit is checked with the same
+# versions as CI (they come from uv.lock). Install with: uv run pre-commit install
+repos:
+  - repo: local
+    hooks:
+      - id: ruff-format
+        name: formatter (ruff format)
+        entry: uv run --frozen ruff format --check
+        language: system
+        types_or: [python, pyi, jupyter]
+      - id: ruff-check
+        name: linter (ruff check)
+        entry: uv run --frozen ruff check
+        language: system
+        types_or: [python, pyi, jupyter]
+      - id: mypy
+        name: type checker (mypy)
+        entry: uv run --frozen mypy
+        language: system
+        types: [python]
+        pass_filenames: false
+      - id: secret-scan
+        name: secret scan of staged changes (gitleaks)
+        entry: scripts/secret_scan.sh --staged
+        language: system
+        pass_filenames: false
+      - id: repository-hygiene
+        name: notebooks carry no saved output
+        entry: uv run --frozen pytest -q tests/test_repo_hygiene.py
+        language: system
+        pass_filenames: false
+        files: \.ipynb$
