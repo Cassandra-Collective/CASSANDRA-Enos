@@ -1,0 +1,6 @@
+# gitleaks configuration (SRS NFR-07). The default rule set covers the tokens
+# this project handles, including Hugging Face and GitHub access tokens.
+title = "Cassandra Enos secret scan"
+
+[extend]
+useDefault = true
