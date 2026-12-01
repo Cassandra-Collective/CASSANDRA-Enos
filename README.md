@@ -29,6 +29,31 @@ That installs the locked dependencies into `.venv`, including the CPU build of
 PyTorch 2.10.0. The lock file also holds the CUDA build, as the `cuda`
 dependency group, for Colab. The two builds cannot be installed together.
 
+## What works today
+
+Everything below runs on a CPU. The gate configs (`g1`, `g2`, `enos`) are
+provisional: they can be inspected, and the trainer refuses to start a run
+from them.
+
+```bash
+uv run enos config list
+```
+
+```bash
+uv run enos config show g1 --gpu-memory-gb 22.5
+```
+
+```bash
+uv run enos tokenizer gpt2 --encode "hello world"
+```
+
+```bash
+uv run enos data prepare data/synthetic-english/manifest.toml --tokenizer byte
+```
+
+Training is driven from Python for now; the one-command relay turn comes with
+the relay layer. The tests in `tests/test_trainer.py` show the trainer in use.
+
 ## Check a change
 
 One script runs everything CI runs: the lock-file check, the formatter, the

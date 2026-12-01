@@ -82,6 +82,11 @@ The job is to make them runnable and to say exactly how to run them.
 | CI | GitHub Actions, `.github/workflows/ci.yml` |
 | Package | import name `cassandra_enos`, distribution `cassandra-enos`, command `enos` |
 | Copyright line | The Cassandra Enos Authors |
+| Config hash (FR-MOD-08) | Covers model, tokenizer hash, dataset manifest hash, effective batch size, optimizer, schedules, total steps, precision mode and validation tokens. Not the seed, the accumulation split, intervals or descriptions. Declare every new field with `hashed(...)` or `unhashed(...)` |
+| GPT-2 vocabulary | OpenAI's two files are vendored under `src/cassandra_enos/tokenizer/assets/gpt2` with their notice |
+| FineWeb source and G1, G2 pass lines | Decided and registered when G1 is prepared. Until then `g1` and `g2` are provisional |
+| Enos config | Provisional placeholders (depth 24, 32,768 tokens). It cannot train |
+| Memory check (FR-MOD-09) | Refuses by default; an explicit override is allowed and must be recorded |
 | Checkpoint store (OI-2) | A private Hugging Face repository, built behind the storage interface after the local-folder backend passes the relay tests |
 
 ## Commands
@@ -102,8 +107,21 @@ change the pin, edit both groups in `pyproject.toml`, run `uv lock`, and update
 
 ```
 docs/                 ROADMAP, SRS, diagrams, TRACEABILITY
-src/cassandra_enos/   the package
-tests/                CPU tests
+configs/              named configs: tiny (tests), g1, g2, enos (provisional)
+data/synthetic-english/  the small generated corpus that tests train on
+src/cassandra_enos/
+  config.py           schema, TOML loading, canonical hash
+  tokenizer/          interface, GPT-2 loader with vendored vocabulary, byte tokenizer
+  data/               manifest, verified fetch, token shards, cache, cursor and streams
+  model/              the dense transformer, parameter counts, memory estimate
+  optim/              Muon, AdamW groups, step-only schedules
+  trainer.py          the one trainer
+  run.py              everything checked before a run may start
+  state.py            tensors and JSON for checkpoints, no pickle
+  eval/               validation loss, pass lines, result records
+  device.py, provenance.py, clock.py, metrics.py, cli.py
+tests/                CPU tests, one file per module
+tools/                make_synthetic_corpus.py
 scripts/              check.sh, secret_scan.sh
 .github/workflows/    CI
 ```
