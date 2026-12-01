@@ -14,6 +14,10 @@ authors = [{ name = "The Cassandra Enos Authors" }]
 # its code commit), never from a published wheel.
 dependencies = [
     "numpy>=2.0",
+    # Weights and optimizer state are stored without pickle (NFR-09).
+    "safetensors>=0.6",
+    # Byte-pair encoding for the vendored GPT-2 vocabulary (FR-DAT-01).
+    "tiktoken>=0.12",
 ]
 
 [project.scripts]
