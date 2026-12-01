@@ -27,10 +27,14 @@ class ShardStore:
         cache_dir: Path,
         *,
         keep_raw: bool = False,
+        evict: bool = True,
     ) -> None:
         self.manifest = manifest
         self.tokenizer = tokenizer
         self._keep_raw = keep_raw
+        # With evict off, shards the cursor has left stay on disk. Only for a
+        # dataset small enough to keep whole, such as the synthetic corpus.
+        self._evict = evict
         root = cache_dir / manifest.name
         self._raw_dir = root / "raw"
         self._token_dir = root / f"tokens-{tokenizer.name}-{tokenizer.vocab_hash[:16]}"
@@ -71,6 +75,8 @@ class ShardStore:
 
     def retain(self, split: str, keep: set[int]) -> None:
         """Delete the cached shards of ``split`` whose index is not in ``keep``."""
+        if not self._evict:
+            return
         for index, entry in enumerate(self.manifest.split(split)):
             if index in keep:
                 continue

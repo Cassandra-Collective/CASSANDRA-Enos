@@ -63,6 +63,7 @@ def prepare_run(
     code: CodeState | None = None,
     allow_dirty: bool = False,
     allow_memory_overrun: bool = False,
+    keep_shards: bool = False,
 ) -> RunSetup:
     config.require_ready()
 
@@ -96,7 +97,7 @@ def prepare_run(
         device=device,
         precision=precision,
         tokenizer=tokenizer,
-        store=ShardStore(manifest, tokenizer, cache_dir),
+        store=ShardStore(manifest, tokenizer, cache_dir, evict=not keep_shards),
         code=code,
         dirty_override=dirty_override,
         memory_override=memory_override,

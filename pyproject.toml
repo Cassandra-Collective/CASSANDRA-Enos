@@ -88,3 +88,7 @@ minversion = "8.0"
 testpaths = ["tests"]
 addopts = ["-ra", "--strict-markers", "--strict-config"]
 xfail_strict = true
+filterwarnings = [
+    # Raised inside PyTorch itself while torch.compile runs.
+    "ignore:.*torch.jit.script_method.*:DeprecationWarning",
+]

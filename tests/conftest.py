@@ -68,10 +68,14 @@ def make_trainer(make_setup: SetupFactory) -> TrainerFactory:
         *,
         seed: int = 0,
         clock: FakeClock | None = None,
+        compile_model: bool = False,
         **kwargs: Any,
     ) -> Any:
         return Trainer(
-            make_setup(config, seed=seed, **kwargs), clock=clock or FakeClock(), metrics=ListSink()
+            make_setup(config, seed=seed, **kwargs),
+            clock=clock or FakeClock(),
+            metrics=ListSink(),
+            compile_model=compile_model,
         )
 
     return factory

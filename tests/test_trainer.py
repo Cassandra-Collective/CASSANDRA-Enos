@@ -325,3 +325,25 @@ def test_schedule_position_comes_from_the_step_not_from_the_session(
     expected = {r["step"]: r["lr_multiplier"] for r in sink(whole).of_kind("train")}
     resumed = {r["step"]: r["lr_multiplier"] for r in sink(second).of_kind("train")}
     assert resumed == {step: value for step, value in expected.items() if step > 12}
+
+
+def test_a_compiled_model_trains_the_same_run_and_saves_the_same_state(
+    make_trainer: TrainerFactory, quick: Config
+) -> None:
+    """torch.compile changes speed only. A CPU smoke test: about a minute of compiling."""
+    plain = make_trainer(quick, cache="a")
+    compiled = make_trainer(quick, cache="b", compile_model=True)
+    assert compiled.compiled
+    for trainer in (plain, compiled):
+        trainer.train(SegmentBudget(max_steps=3))
+
+    first, second = plain.snapshot(), compiled.snapshot()
+    assert first.weights.keys() == second.weights.keys(), "no compile prefix in saved names"
+    assert first.optimizer.keys() == second.optimizer.keys()
+    for name, value in first.weights.items():
+        assert torch.allclose(value, second.weights[name], atol=1e-4), name
+
+    # A run can move between compiled and uncompiled segments.
+    resumed = make_trainer(quick, cache="c")
+    resumed.restore(Snapshot.from_files(second.to_files()))
+    assert resumed.step == 3

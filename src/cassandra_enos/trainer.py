@@ -114,6 +114,7 @@ class Trainer:
         *,
         clock: Clock | None = None,
         metrics: MetricsSink | None = None,
+        compile_model: bool = False,
     ) -> None:
         self.setup = setup
         self.config = setup.config
@@ -129,6 +130,13 @@ class Trainer:
         np.random.seed(setup.seed % (1 << 32))
         self.model = GPT(self.config.model, self.config.tokenizer.vocab_size)
         self.model.to(self.device.torch_device)
+        # torch.compile is optional and changes speed only. Snapshots always
+        # come from the plain model, so a run can move between compiled and
+        # uncompiled segments. It is not part of the config hash.
+        self.compiled = compile_model
+        self._forward: Callable[..., Tensor] = (
+            torch.compile(self.model) if compile_model else self.model
+        )
 
         self.optimizers = build_optimizers(self.model, self.config, compute_dtype(self.precision))
         self.scaler: GradScaler | None = (
@@ -228,11 +236,13 @@ class Trainer:
             x = torch.from_numpy(inputs).to(self.device.torch_device)
             y = torch.from_numpy(targets).to(self.device.torch_device)
             with autocast(self.device, self.precision):
-                loss = self.model(x, y)
+                loss = self._forward(x, y)
             # Each micro-batch holds the same number of tokens, so the mean of
             # their losses is the loss of the whole batch (FR-TRN-03).
             scaled = loss / accumulation
-            (self.scaler.scale(scaled) if self.scaler is not None else scaled).backward()
+            if self.scaler is not None:
+                scaled = self.scaler.scale(scaled)
+            scaled.backward()  # type: ignore[no-untyped-call]
             loss_sum += loss.detach().float()
         mean_loss = float(loss_sum.item()) / accumulation
 
