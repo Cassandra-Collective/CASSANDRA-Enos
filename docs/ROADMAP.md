@@ -1,0 +1,200 @@
+# Cassandra Enos Roadmap Plan
+
+1 December 2026 · Mert Efe Şensoy
+
+Cassandra Enos is a dense language model to be trained on pooled student Colab GPUs. The goal is to beat OpenAI's original 1.5B-parameter GPT-2 on the CORE benchmark and release the result as a small chat model. Nothing in this plan has been run yet.
+
+## At a glance
+
+| Item | Plan |
+| --- | --- |
+| Goal | A CORE score above 0.2565, the score of OpenAI's original 1.5B-parameter GPT-2 |
+| Hardware | Pooled student Google Colab hours on L4-class GPUs: about 100–120 L4-hours a month across four accounts |
+| Architecture | A dense transformer on the public speedrun backbone |
+| Training method | Relay: one run handed between accounts through shared checkpoints |
+| End state | A small chat model with a light alignment pass |
+| Estimated compute | 215–410 L4-hours, about two to four pooled months |
+| Home | A repository dedicated to Cassandra Enos |
+| Status | Planning. Nothing has been run or timed |
+| Name | Enos is the ancient Greek word for [year](https://atlas.perseus.tufts.edu/dictionaries/entry/urn:cite2:scaife-viewer:dictionary-entries.atlas_v1:lsj-35980). A later generation would be written Cassandra Enos 2 |
+
+## Starting point
+
+The model Cassandra has released so far does not match GPT-2, so the first gate of this roadmap is the first like-for-like crossing of that line. cassandra-200m-text8 is a character-level model that scores 1.336 bits per character on text8; [its model card](https://huggingface.co/mertefesensoy/cassandra-200m-text8) lists GPT-2 117M at 1.17 zero-shot and says the model does not match it.
+
+Cassandra Enos changes the footing: subword tokens instead of characters, a curated web corpus instead of text8, and public benchmarks that anyone can rerun.
+
+## Gates
+
+Cassandra Enos passes five gates, and the first four use public definitions so anyone can check the result.
+
+| Gate | Definition | Record on 8×H100 | L4 estimate |
+| --- | --- | --- | --- |
+| G0 Benchmark | Tokens per compute unit on T4, L4 and A100, with our own model | none | about 1 h per member |
+| G1 GPT-2 Small line (124M) | Validation loss ≤ 3.28 on FineWeb ([modded-nanogpt](https://github.com/KellerJordan/modded-nanogpt)) | 0.67 min | 3–6 h |
+| G2 GPT-2 Medium line (350M) | Validation loss ≤ 2.92 on FineWeb ([modded-nanogpt](https://github.com/KellerJordan/modded-nanogpt)) | 17.4 min | 30–50 h |
+| G3 GPT-2 XL line (1.5B) | CORE > 0.2565 ([nanochat](https://github.com/karpathy/nanochat) time-to-GPT-2) | 1.65 h | 130–260 h |
+| G4 Chat release | Passes a behaviour test registered beforehand, with no drop in chat evaluation | none | 10–25 h |
+
+The L4 column is an estimate, not a measurement. It scales each record by nominal bf16 throughput and adds a 1.5–2× margin, because the records use FP8 and Flash Attention 3, which an L4 cannot run.
+
+Only the model that passes G3 and G4 is named and released. The G1 and G2 runs are internal checkpoints.
+
+## Roadmap
+
+The work runs in eight steps and comes to roughly 215–410 L4-hours, about two to four pooled months at 100–120 hours a month. Every hour figure is an estimate.
+
+1. G0. Each member confirms their compute units, then benchmarks T4, L4 and A100 with the dense baseline. About 1 h each.
+2. Port the dense baseline and the evaluation scripts, then pass the relay acceptance test. About 5–10 h.
+3. G1. 3–6 h.
+4. Ablations in dependency order: data and tokenizer, context length and batch size, public tricks, hashed n-gram table. 35–53 h.
+5. G2. 30–50 h.
+6. Check that the flagship size fits an L4, then pretrain Enos by relay and measure G3. 130–260 h.
+7. Chat fine-tuning with the behaviour set, then chat evaluation and the behaviour test. 10–25 h.
+8. G4. Release Cassandra Enos with a report of what was and was not tested.
+
+## Compute
+
+One pooled month of 100–120 L4-hours equals roughly 1.5–1.8 hours on the 8×H100 node the public records use. The conversion uses nominal bf16 throughput only: about 990 TFLOPS for an H100 and 121 for an L4.
+
+- **The pool may be larger than assumed.** [One measurement from March 2026](https://mccormickml.com/2024/04/23/colab-gpus-features-and-pricing/) puts Colab's L4 at 1.71 compute units per hour. At 100 units per account that is about 58 L4-hours each and about 234 pooled. Rates fluctuate, so each member checks their own balance and burn rate at G0.
+- **The A100 may train more per unit.** The same source lists the A100 (40 GB) at 5.40 units per hour, 3.16× the L4's rate, and measured it at 2.75× to 4.7× the L4's speed depending on sequence length. G0 settles this with our own model.
+- **The T4 is the cheapest per hour** at 1.19 units, but it has 15 GB of usable memory and no bf16 support.
+
+Proposed split of hours until G2 passes: about 60% ablations, 30% gate runs, 10% reserve. After G2, most hours go to the G3 run.
+
+## Architecture
+
+Cassandra Enos is a dense transformer built on the public speedrun backbone. The block design comes from proven public recipes, and the project's own work goes into what still pays on everyday hardware.
+
+**Baseline.**
+
+- Backbone: the portable part of the public stack. RoPE, QK-norm, RMSNorm, ReLU² MLPs, untied input and output embeddings, zero-initialised projections, value embeddings and a logit soft-cap. Muon for matrices, AdamW for embeddings, bf16 compute on fp32 weights. Cassandra already uses RoPE and Muon.
+- Excluded: FP8, Flash Attention 3 and custom kernels, which the current records rely on and an L4 cannot run.
+- One size dial: depth sets the model size, as in [nanochat](https://github.com/karpathy/nanochat), so one recipe scales from the G1 model to the flagship.
+
+**Sizes by gate.** Weights, gradients and momentum take about 12 bytes per parameter, so a model near one billion parameters needs about 12 GB before activations. That is arithmetic, not a measurement.
+
+| Gate | Model class | Note |
+| --- | --- | --- |
+| G1 | GPT-2 Small class, about 124M parameters | The size the 3.28 line is defined on |
+| G2 | GPT-2 Medium class, about 350M parameters | The size the 2.92 line is defined on |
+| G3, Cassandra Enos | nanochat's current GPT-2-grade recipe uses depth 24 to 26 | Whether that fits a 22.5 GB L4 at a usable batch size is the first thing to measure |
+
+**Ablations before G2.** Four ablations run on a GPT-2 Small-size model, compared at equal L4-hours, in dependency order. Hour figures assume one L4-hour per run and are estimates; together they come to 35–53 hours.
+
+| Order | Ablation | What it settles | Estimate |
+| --- | --- | --- | --- |
+| 1 | Data and tokenizer | ClimbMix against FineWeb, and vocabulary size, with the conversation and tool tokens reserved | 8–12 h |
+| 2 | Context length and batch size | 1,024 against 2,048 tokens of context under 22.5 GB of memory | about 6 h |
+| 3 | Public tricks on an L4 | Which record techniques still pay without FP8, Flash Attention 3 and custom kernels | 15–25 h |
+| 4 | Hashed n-gram table | Whether spare L4 memory can stand in for compute. The current [modded-nanogpt](https://github.com/KellerJordan/modded-nanogpt) record uses an 84.6M-row table, and this continues Cassandra's n-gram prior work | 6–10 h |
+
+## Relay training
+
+One training run is handed between the four accounts through shared checkpoints, so the pooled hours add up to a single sequential run with no averaging penalty. The parallel alternative, [CASSANDRA Chorus](https://github.com/mertefesensoy/CASSANDRA-Chorus), measured a 10.8% bits-per-character penalty on text8 in its Stage 0 simulation, about 6 points of it from local averaging.
+
+Proposed protocol:
+
+1. A checkpoint holds everything needed for exact resume: weights, optimizer state, schedule step, data cursor, RNG state, config hash and code commit.
+2. Checkpoints go to one shared store every 20–30 minutes and at the end of each session.
+3. A baton file names who holds the run. A runner claims it, resumes, trains, uploads and releases. Nobody trains without holding it.
+4. Each segment appends one line to the run log: account, GPU type, start and end step, tokens per second, units spent.
+5. Acceptance test before any gate run: one run split into four relay segments must match an uninterrupted run of the same seed within between-seed noise.
+
+Things to plan for:
+
+- A checkpoint for a model near one billion parameters, with momentum, is about 7–9 GB, so the store needs room for at least two.
+- Sessions can end without warning; work since the last checkpoint is lost.
+- Segments may land on different GPU types. Speed will differ; results must not, beyond numeric noise, and the acceptance test should include one mixed-GPU relay.
+
+## Data, tokenizer and evaluation
+
+Cassandra Enos trains on subword tokens from a curated web corpus, because every comparator is a subword model. Data choice also moves results more than most block changes: [nanochat](https://github.com/karpathy/nanochat)'s switch to NVIDIA ClimbMix alone cut its time-to-GPT-2 from 2.76 h to 2.02 h.
+
+Data and tokenizer:
+
+- G1 and G2 use FineWeb and the GPT-2 tokenizer, because the 3.28 and 2.92 lines are defined on them. Validation loss per token is not comparable across tokenizers.
+- Enos's corpus and vocabulary size are settled by the first ablation. nanochat's current recipe uses ClimbMix and a 32,768-token vocabulary. CORE does not depend on the tokenizer, so the tokenizer is ours to choose.
+- The tokenizer reserves the conversation and tool tokens before pretraining, because the vocabulary is fixed from then on.
+- English only, matching the comparators.
+
+Evaluation rules:
+
+- Each gate has a registered pass line before its run starts.
+- G3 reports CORE from nanochat's evaluation script on all tasks, with no per-task caps.
+- Ablations run three seeds and are compared at equal L4-hours, not equal steps or equal FLOPs.
+- A gate run may be single-seed and must say so.
+- Every reported result states GPU type, hours, tokens, seeds and what was not tested.
+
+## After pretraining
+
+Cassandra Enos is released as a chat model with a light alignment pass. G3 is measured on the base model first, and the stages below come after it.
+
+1. Pretraining gives a base model that only continues text. G3 is measured here.
+2. Chat fine-tuning turns it into an assistant. [nanochat](https://github.com/karpathy/nanochat) does this in one supervised stage that teaches the conversation tokens, tool use and multiple choice.
+3. The alignment pass is a small behaviour set inside the fine-tuning data, plus a behaviour test before release.
+4. Chat evaluation, then release with a report of what was and was not tested.
+
+**The behaviour set.**
+
+| Question | Plan |
+| --- | --- |
+| What it covers | Identity, honesty about limits, and refusals of clearly harmful requests |
+| Who writes it | The team writes a short specification and about 100 seed conversations. An open-weight model expands them to a few thousand, and the team reviews a sample |
+| What the test checks | A held-out prompt suite with pass lines registered beforehand: identity, limits, refusals, and harmless look-alikes to catch over-refusal. The chat evaluation score must not drop |
+| If it fails | The chat model is held, fixed and retested. The base model and its G3 result can be published in the meantime |
+
+What to expect:
+
+- Fine-tuning and chat evaluation are budgeted at an estimated 10–25 L4-hours. Pretraining takes most of the compute.
+- The assistant will be modest. nanochat's own README compares chatting with its GPT-2-grade model to chatting with a small child.
+- Alignment at this size is behaviour shaping through data and testing. A small refusal set tends to cause over-refusal, which is why the suite tests both directions.
+
+Proposed and not yet decided: the rest of the fine-tuning data follows nanochat's mix (SmolTalk plus its task sets).
+
+## Out of scope
+
+Five things are deliberately left out of this model.
+
+| Left out | Why |
+| --- | --- |
+| Mixture of experts | Not pursued for this model. The dense recipe for this target is public and proven, while MoE at this parameter scale is unproven on this backbone and would have cost an estimated 24–108 L4-hours to test. Published results elsewhere are encouraging: [a 2026 study](https://arxiv.org/abs/2605.11689) found MoEs ahead of dense models from about 50M active parameters, and [OLMoE](https://arxiv.org/abs/2409.02060) matched a dense model in about half the wall-clock time at 1.3B active. Neither used this backbone, the Muon optimizer or an L4. It stays a candidate for a later, larger model |
+| Pooled parallel training | CASSANDRA Chorus is paused; relay training carries this model |
+| Reinforcement learning | Not part of nanochat's standard run either |
+| Languages other than English | The comparators are English models |
+| System-level safeguards | Anything that sits in front of the model is a separate piece of work |
+
+## Open questions
+
+Seven questions are open, and none blocks the first benchmark.
+
+- [ ] Each account's real compute units and L4-hours, measured at G0
+- [ ] Checkpoint store: a private Hugging Face repo or a shared Drive folder
+- [ ] An owner for each workstream
+- [ ] The split of hours between ablations and gate runs
+- [ ] Pass lines for the behaviour test
+- [ ] Which open-weight model expands the seed conversations, after a licence check
+- [ ] The rest of the fine-tuning data mix
+
+## Not verified, and sources
+
+Nothing in this plan has been run; it rests on published figures and arithmetic.
+
+- L4-hour estimates scale published 8×H100 times by nominal bf16 throughput with a 1.5–2× margin. No Cassandra code was timed on a T4, L4 or A100.
+- Whether nanochat's depth-24 to depth-26 models fit a 22.5 GB L4 at a usable batch size was not checked. The 12 bytes per parameter figure is arithmetic.
+- Ablation hours assume one L4-hour per run. The 10–25 hour figure for fine-tuning is scaled from older nanochat runs recalled from memory; the current README gives no per-stage timings.
+- Colab unit rates come from one author's measurement in March 2026, in one region.
+- That the 3.28 and 2.92 lines use the GPT-2 tokenizer is from memory and should be confirmed in the modded-nanogpt code.
+- The MoE results quoted under Out of scope come from other backbones, optimizers and hardware.
+- No prior-work survey has been done for the four ablations.
+- That small refusal sets tend to cause over-refusal is general experience, not a cited result, and no model's licence terms were read for the seed expansion.
+- Cassandra's own figures come from its public repositories and model card as read on 1 December 2026.
+
+Sources:
+
+- [cassandra-200m-text8 model card](https://huggingface.co/mertefesensoy/cassandra-200m-text8), [CASSANDRA](https://github.com/mertefesensoy/CASSANDRA) and [CASSANDRA-Chorus](https://github.com/mertefesensoy/CASSANDRA-Chorus) repositories
+- [modded-nanogpt](https://github.com/KellerJordan/modded-nanogpt): GPT-2 Small and Medium track records and techniques
+- [nanochat](https://github.com/karpathy/nanochat): time-to-GPT-2 leaderboard, CORE target, dataset change, fine-tuning stage
+- [Colab GPUs: Features and Pricing](https://mccormickml.com/2024/04/23/colab-gpus-features-and-pricing/): compute-unit rates, GPU memory, nominal throughput, relative speed
+- [OLMoE](https://arxiv.org/abs/2409.02060) and [Slicing and Dicing](https://arxiv.org/abs/2605.11689): the MoE evidence under Out of scope
