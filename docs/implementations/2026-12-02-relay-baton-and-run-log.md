@@ -27,7 +27,7 @@ The hard cases are the failures:
 | `src/cassandra_enos/relay/accounting.py` | New. Sums per run, per gate and per account |
 | `src/cassandra_enos/clock.py` | `sleep` joins the injected clock; the fake clock only moves forward |
 | `src/cassandra_enos/config.py` | `relay.checkpoint_interval_minutes = 25`, `relay.stale_after_intervals = 3`, `relay.claim_confirm_seconds = 15`, none hashed |
-| `tests/test_baton.py` | New. 27 tests |
+| `tests/test_baton.py` | New. 29 tests |
 | `tests/test_runlog.py` | New. 21 tests of the run log and accounting |
 | `tests/test_config.py` | The three new fields join the agreed list of unhashed fields |
 | `docs/SRS.md` | FR-RLY-02, 05, 06, 08, 12, NFR-15, the baton and run-log records, the limit of reading back |
@@ -86,14 +86,17 @@ command of piece 3 calls it before training and before every publish.
 **`amend_segment`** records what a segment learns after claiming: the step it
 really resumed from, that it fell back, an override used on resume.
 
-**`release(holding, end)`** is the only way a segment is closed. One
-conditional put frees the baton (or completes it) and puts the finished
-run-log line into `closed`. A session that was taken over fails that put's
-check and gets `BatonLostError`, so it can never write a line. The run is
-marked complete only if the segment ended at `total_steps`; claiming
-`completed` at any other step is refused. Then `settle` runs. If the run log
-cannot be written, the release still stands, `Released.logged` is false, and
-the line waits in the baton.
+**`release(holding, end)`** is the only way a segment is closed. `end` holds
+the trainer's tokens per second and stop reason, and no step: release reads
+LATEST and ends the segment at the newest checkpoint this epoch published.
+One conditional put then frees the baton (or completes it) and puts the
+finished run-log line into `closed`. A session that was taken over fails that
+put's check and gets `BatonLostError`, so it can never write a line. The run
+is marked complete only if that checkpoint is at `total_steps`. If the trainer
+reports `completed` and it is not, the release is refused and the baton stays
+held. A LATEST that cannot be read also leaves it held. Then `settle` runs. If
+the run log cannot be written, the release still stands, `Released.logged` is
+false, and the line waits in the baton.
 
 **`settle(run)`** turns each `lost` segment into a line, adds those and the
 `closed` lines to the run log, and clears them from the baton. Anyone may call
@@ -112,13 +115,20 @@ the baton always holds what is still owed:
 | After taking the baton, before the log is written | `lost` still holds the dead segment | The next taker writes both lines |
 | After release, before the log is written | `closed` holds the finished line | The next claim writes it, with its real stop reason |
 
-### The line of a lost session
+### Where a segment ends
 
-Built from the baton and LATEST alone, by the next holder:
+One rule for every line: a segment ends at the newest checkpoint its epoch
+published, read from LATEST. The trainer can be ahead of the store: after a
+non-finite loss it keeps the last good checkpoint, and a last upload can fail.
+Steps that were never published are not in the store, so the next segment
+cannot continue from them, and counting them would count their tokens twice.
+A segment that published nothing is an empty line.
 
-- **End step**: the newest checkpoint in LATEST with that segment's epoch.
-  LATEST is read after its epoch was raised, so the dead session can add
-  nothing more. If it published nothing, the segment is empty.
+The line of a lost session is built from the baton and LATEST alone, by the
+next holder:
+
+- **End step**: by the rule above. LATEST is read after its epoch was raised,
+  so the dead session can add nothing more.
 - **End time**: its last heartbeat, the last moment the store has proof of.
 - **Stop reason**: `session_lost`.
 
@@ -184,13 +194,17 @@ Decided by the owner on 2 December 2026, each from a multiple-choice question:
   claim, and a claim that brings others is refused.
 - A segment's hours run from claim to release.
 
-Added by the engineer and **waiting for the owner's yes**, because it is now a
-phrase in FR-RLY-12:
+Added by the engineer and **waiting for the owner's yes**, because each is
+now a phrase in a requirement:
 
-- **A lost session's line ends at its last published checkpoint**, read from
-  LATEST, not at the step its last heartbeat named. A session can die after
-  publishing and before its heartbeat. Without this, the next segment would
-  start at a step the log never reached, and the lines would not join up.
+- **FR-RLY-12: every line ends at the segment's last published checkpoint**,
+  read from LATEST, not at the step the trainer reached or the step the last
+  heartbeat named. A session can die after publishing and before its
+  heartbeat, and a trainer can stop past its last checkpoint. Without this
+  rule the lines would not join up and tokens could be counted twice.
+- **FR-RLY-15: a run is complete only when the checkpoint of its last step is
+  published.** Completion cannot be undone, so a run must not be closed
+  without its final weights in the store.
 
 Decided by the engineer within those answers:
 
@@ -220,8 +234,8 @@ scripts/check.sh
 ```
 
 Result: lock check, formatter, linter, type checker and secret scan pass;
-461 tests passed and 1 skipped (the `torch.compile` test, no compiler on
-PATH). 51 of the tests are new: 27 for the baton, 21 for the run log and
+463 tests passed and 1 skipped (the `torch.compile` test, no compiler on
+PATH). 53 of the tests are new: 29 for the baton, 21 for the run log and
 accounting, and three config cases. The suite took between 63 and 76 seconds.
 
 What the new tests show:
@@ -243,17 +257,21 @@ What the new tests show:
   missing lines, once. Settling again adds nothing.
 - A release whose log write failed leaves the line in the baton, and the next
   claim writes it with its real stop reason.
-- A run is completed only at its last step; a completed run can be neither
-  claimed nor taken over.
+- A segment whose trainer went past its last published checkpoint: its line
+  ends at that checkpoint, and the next line starts there.
+- A run is completed only when the checkpoint of its last step is in the
+  store; a completed run can be neither claimed nor taken over.
+- A LATEST that cannot be read leaves the baton held.
 - Eight threads adding lines at once: all eight are kept.
 - Sums per run, per gate and per account; L4-hours count L4 cards only; a sum
   with a lost session says so.
 
-The tests were checked against deliberate faults. Fifteen were put into the
+The tests were checked against deliberate faults. Eighteen were put into the
 code one at a time, among them: another member may take over a fresh baton, a
 claim does not raise LATEST's epoch, no read-back, anyone can act as holder,
 a lost line ends where the baton says, a line can be added twice, any release
-completes the run, stale at exactly three intervals. A test failed for each.
+completes the run, a release trusts the trainer that the run completed, stale
+at exactly three intervals. A test failed for each.
 The three contention tests were repeated 26 times with no failure.
 
 Not verified:
@@ -266,7 +284,8 @@ Not verified:
 - **Real figures.** Every burn rate, GPU type and hour in these tests is made
   up. No account's real burn rate is known (OI-1).
 - **The whole turn.** Nothing yet calls these functions in order around the
-  trainer. That is piece 3, and until then FR-RLY-02, 09, 11 and 14 are open.
+  trainer. That is piece 3. Until then FR-RLY-02, 09, 11 and 14 are open, and
+  FR-RLY-05, 07, 08, 12 and 15 are marked implemented, not tested.
 - **Anything on a GPU or on Colab.**
 
 Known limits:
@@ -277,6 +296,10 @@ Known limits:
   names one of them and the other is stopped at its next check. The publish
   guard of piece 1 does not help in that case, because both have the same
   epoch.
+- A claim that cannot settle leaves the baton held by a session that may not
+  train. If the cause lasts, for example a run log that cannot be parsed,
+  every retry is a takeover of the member's own baton that raises the epoch
+  again, and the run stays stopped until someone repairs the log.
 - Staleness compares the taker's clock with a time the holder's clock wrote.
   Two clocks that disagree by minutes shift the stale limit by that much.
 - The account label is not proof of who is typing it. Anyone with write

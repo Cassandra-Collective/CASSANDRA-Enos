@@ -38,6 +38,7 @@ from cassandra_enos.relay.baton import (
     takeover,
 )
 from cassandra_enos.relay.checkpoint import (
+    CheckpointError,
     PublishConflictError,
     publish_checkpoint,
     read_latest,
@@ -135,8 +136,8 @@ def the_baton(storage: Storage) -> Any:
     return found[0]
 
 
-def end(step: int, reason: str = "time_budget") -> SegmentEnd:
-    return SegmentEnd(end_step=step, tokens_per_second=250.0, stop_reason=reason)
+def end(reason: str = "time_budget") -> SegmentEnd:
+    return SegmentEnd(tokens_per_second=250.0, stop_reason=reason)
 
 
 # Claiming (FR-RLY-05)
@@ -210,7 +211,7 @@ def test_a_run_keeps_the_config_seed_and_length_of_its_first_claim(
     storage: LocalFolderStorage, clock: FakeClock, take: Taker
 ) -> None:
     first = take(storage, "member-a")
-    release(storage, first, end=end(10), clock=clock)
+    release(storage, first, end=end(), clock=clock)
     before = storage.list_keys("")
     versions = [storage.get_versioned(key) for key in before]
 
@@ -456,7 +457,7 @@ def test_only_a_held_baton_can_be_taken_over(
     with pytest.raises(TakeoverRefusedError, match="no baton to take over"):
         take(storage, "member-b", how=takeover)
     holding = take(storage, "member-a")
-    release(storage, holding, end=end(10), clock=clock)
+    release(storage, holding, end=end(), clock=clock)
     with pytest.raises(TakeoverRefusedError, match="is free; claim it"):
         take(storage, "member-b", how=takeover)
 
@@ -479,7 +480,7 @@ def test_after_a_takeover_the_old_session_can_do_nothing(
     with pytest.raises(PublishConflictError, match="taken over"):
         save(storage, old, 20)
     with pytest.raises(BatonLostError):
-        release(storage, old, end=end(20), clock=clock)
+        release(storage, old, end=end(), clock=clock)
 
     assert the_baton(storage).holder == "member-b"
     assert [line.epoch for line in read_run_log(storage, RUN)] == [1]
@@ -493,7 +494,7 @@ def test_every_claim_raises_the_epoch_in_latest(
     """A session that released the baton cannot publish afterwards either."""
     first = take(storage, "member-a")
     save(storage, first, 10)
-    release(storage, first, end=end(10), clock=clock)
+    release(storage, first, end=end(), clock=clock)
 
     second = take(storage, "member-b")
     found = read_latest(storage, RUN)
@@ -542,7 +543,7 @@ def test_the_next_holder_writes_the_line_of_a_session_that_died(
     clock.advance(INTERVAL)
     save(storage, taker, 30)
     heartbeat(storage, taker, step=30, clock=clock)
-    released = release(storage, taker, end=end(30), clock=clock)
+    released = release(storage, taker, end=end(), clock=clock)
     assert released.logged
     assert not released.complete
 
@@ -565,7 +566,7 @@ def test_a_session_that_died_before_its_first_checkpoint_gets_an_empty_line(
     first = take(storage, "member-a")
     save(storage, first, 10)
     heartbeat(storage, first, step=10, clock=clock)
-    release(storage, first, end=end(10), clock=clock)
+    release(storage, first, end=end(), clock=clock)
 
     take(storage, "member-b")
     clock.advance(STALE + 1)
@@ -631,7 +632,7 @@ def test_what_a_segment_learns_after_claiming_reaches_its_line(
     save(storage, first, 10)
     heartbeat(storage, first, step=10, clock=clock)
     save(storage, first, 20)
-    release(storage, first, end=end(20), clock=clock)
+    release(storage, first, end=end(), clock=clock)
 
     # The newest checkpoint failed verification, so this segment fell back.
     second = take(storage, "member-b", overrides=("memory",))
@@ -657,11 +658,12 @@ def test_what_a_segment_learns_after_claiming_reaches_its_line(
 
 
 def test_a_release_frees_the_baton_and_writes_the_line(
-    storage: LocalFolderStorage, clock: FakeClock, take: Taker
+    storage: LocalFolderStorage, clock: FakeClock, take: Taker, save: Saver
 ) -> None:
     holding = take(storage, "member-a")
     clock.advance(1800)
-    released = release(storage, holding, end=end(40, "stop_requested"), clock=clock)
+    save(storage, holding, 40)
+    released = release(storage, holding, end=end("stop_requested"), clock=clock)
 
     assert released.logged
     assert read_run_log(storage, RUN) == [released.record]
@@ -681,9 +683,48 @@ def test_a_release_frees_the_baton_and_writes_the_line(
     )
     assert "is free" in describe(baton, clock.now())
     with pytest.raises(BatonLostError):
-        release(storage, holding, end=end(40), clock=clock)
+        release(storage, holding, end=end(), clock=clock)
 
     assert take(storage, "member-b").epoch == 2
+
+
+def test_a_segment_ends_at_its_last_published_checkpoint_not_where_training_got_to(
+    storage: LocalFolderStorage, clock: FakeClock, take: Taker, save: Saver
+) -> None:
+    """Steps that were never published are not in the store, so not in the line.
+
+    The trainer can be ahead of the store: after a non-finite loss it keeps
+    the last good checkpoint, and a last upload can fail.
+    """
+    first = take(storage, "member-a")
+    save(storage, first, 30)
+    save(storage, first, 40)
+    # Training went on to step 55 and stopped without publishing it.
+    released = release(storage, first, end=end("non_finite_loss"), clock=clock)
+    assert (released.record.start_step, released.record.end_step) == (0, 40)
+    assert released.record.tokens_trained == 40_000
+
+    # The next segment starts exactly where that line ends.
+    second = take(storage, "member-b")
+    assert second.start_step == 40
+    released = release(storage, second, end=end("stop_requested"), clock=clock)
+    assert (released.record.start_step, released.record.end_step) == (40, 40)
+    assert released.record.tokens_trained == 0, "it published nothing"
+    lines = read_run_log(storage, RUN)
+    assert [line.start_step for line in lines[1:]] == [line.end_step for line in lines[:-1]]
+
+
+def test_a_latest_that_cannot_be_read_leaves_the_baton_held(
+    storage: LocalFolderStorage, clock: FakeClock, take: Taker, save: Saver
+) -> None:
+    holding = take(storage, "member-a")
+    save(storage, holding, 10)
+    storage.put(f"runs/{RUN}/LATEST", b"not json")
+
+    with pytest.raises(CheckpointError, match="cannot be read"):
+        release(storage, holding, end=end(), clock=clock)
+    assert the_baton(storage).holder == "member-a"
+    assert read_run_log(storage, RUN) == []
 
 
 def test_a_line_the_log_would_not_take_waits_in_the_baton(
@@ -692,7 +733,7 @@ def test_a_line_the_log_would_not_take_waits_in_the_baton(
     storage = LogFails(tmp_path / "store")
     holding = take(storage, "member-a")
     storage.broken = True
-    released = release(storage, holding, end=end(40), clock=clock)
+    released = release(storage, holding, end=end(), clock=clock)
 
     assert not released.logged
     baton = the_baton(storage)
@@ -707,15 +748,22 @@ def test_a_line_the_log_would_not_take_waits_in_the_baton(
 
 
 def test_a_run_that_reached_its_last_step_is_closed_for_good(
-    storage: LocalFolderStorage, clock: FakeClock, take: Taker
+    storage: LocalFolderStorage, clock: FakeClock, take: Taker, save: Saver
 ) -> None:
     holding = take(storage, "member-a")
-    with pytest.raises(BatonError, match="cannot have completed a run of 100 steps"):
-        release(storage, holding, end=end(60, "completed"), clock=clock)
-    assert the_baton(storage).holder == "member-a", "a refused release changes nothing"
+    # The trainer reached the last step, but its last checkpoint is not in
+    # the store: nothing published, then only step 60.
+    for published in (None, 60):
+        if published is not None:
+            save(storage, holding, published)
+        with pytest.raises(BatonError, match="not at the run's last step 100"):
+            release(storage, holding, end=end("completed"), clock=clock)
+        assert the_baton(storage).holder == "member-a", "a refused release changes nothing"
+    assert read_run_log(storage, RUN) == []
 
     clock.advance(600)
-    released = release(storage, holding, end=end(100, "completed"), clock=clock)
+    save(storage, holding, 100)
+    released = release(storage, holding, end=end("completed"), clock=clock)
     assert released.complete
     baton = the_baton(storage)
     assert (baton.state, baton.holder, baton.completed_at) == ("complete", None, clock.now())
@@ -731,11 +779,18 @@ def test_a_run_that_reached_its_last_step_is_closed_for_good(
 
 
 def test_a_segment_that_stops_short_of_the_last_step_does_not_complete_the_run(
-    storage: LocalFolderStorage, clock: FakeClock, take: Taker
+    storage: LocalFolderStorage, clock: FakeClock, take: Taker, save: Saver
 ) -> None:
     holding = take(storage, "member-a")
-    assert not release(storage, holding, end=end(99), clock=clock).complete
+    save(storage, holding, 99)
+    assert not release(storage, holding, end=end(), clock=clock).complete
     assert the_baton(storage).state == "free"
+
+    # Whatever reason the last segment stops for, the last step completes the run.
+    last = take(storage, "member-b")
+    save(storage, last, 100)
+    assert release(storage, last, end=end("time_budget"), clock=clock).complete
+    assert the_baton(storage).state == "complete"
 
 
 # A baton that cannot be read

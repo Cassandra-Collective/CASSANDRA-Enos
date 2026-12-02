@@ -34,7 +34,13 @@ from typing import Any
 
 from cassandra_enos.accounts import validate_account_label
 from cassandra_enos.clock import Clock
-from cassandra_enos.relay.checkpoint import Latest, fence, read_latest, run_prefix
+from cassandra_enos.relay.checkpoint import (
+    CheckpointError,
+    Latest,
+    fence,
+    read_latest,
+    run_prefix,
+)
 from cassandra_enos.relay.runlog import (
     SESSION_LOST,
     RunLogError,
@@ -107,9 +113,12 @@ class SegmentStart:
 
 @dataclass(frozen=True)
 class SegmentEnd:
-    """What the trainer reports when a segment ends."""
+    """What the trainer reports when a segment ends.
 
-    end_step: int
+    Not the step it ended at. A segment ends, for the run log and for the
+    run, at its last published checkpoint, which the store knows.
+    """
+
     tokens_per_second: float
     stop_reason: str
 
@@ -556,12 +565,19 @@ def amend_segment(
 def release(storage: Storage, holding: Holding, *, end: SegmentEnd, clock: Clock) -> Released:
     """Close this session's segment and give the baton up.
 
-    The baton becomes free, or complete if the segment ended at the run's
-    last step (FR-RLY-15). The segment's run-log line is written into the
-    baton in the same conditional put, so a session that was taken over
-    cannot close a segment: it gets ``BatonLostError`` and writes nothing.
+    The segment ends at its last published checkpoint, read from LATEST,
+    whatever step the trainer reached: steps that were never published are
+    not in the store, so the next segment cannot continue from them. The
+    baton becomes free, or complete if that checkpoint is at the run's last
+    step (FR-RLY-15).
 
-    Call this only after the segment's last checkpoint was published.
+    The segment's run-log line is written into the baton in the same
+    conditional put, so a session that was taken over cannot close a
+    segment: it gets ``BatonLostError`` and writes nothing.
+
+    Raises ``BatonError`` if the trainer reports the run completed but the
+    checkpoint at the last step is not in the store. The baton then stays
+    held. A LATEST that cannot be read raises too, and also leaves it held.
     """
     for _ in range(_TRIES):
         found = read_baton(storage, holding.run)
@@ -571,17 +587,21 @@ def release(storage: Storage, holding: Holding, *, end: SegmentEnd, clock: Clock
         segment = baton.segment
         assert segment is not None
         start_step = holding.start_step if segment.start_step is None else segment.start_step
-        complete = end.end_step == baton.identity.total_steps
+        current = read_latest(storage, holding.run)
+        published = _published_step(None if current is None else current[0], segment.epoch)
+        end_step = start_step if published is None else published
+        complete = end_step == baton.identity.total_steps
         if end.stop_reason == "completed" and not complete:
             raise BatonError(
-                f"a segment that ended at step {end.end_step} cannot have completed a run of "
-                f"{baton.identity.total_steps} steps"
+                f"the segment's last published checkpoint is at step {end_step}, not at the "
+                f"run's last step {baton.identity.total_steps}: the run is not complete and "
+                "the baton is not released"
             )
         record = _record(
             baton,
             segment,
-            start_step=start_step,
-            end_step=end.end_step,
+            start_step=min(start_step, end_step),
+            end_step=end_step,
             ended_at=now,
             tokens_per_second=end.tokens_per_second,
             stop_reason=end.stop_reason,
@@ -606,7 +626,7 @@ def release(storage: Storage, holding: Holding, *, end: SegmentEnd, clock: Clock
     try:
         settle(storage, holding.run)
         logged = True
-    except (StorageError, RunLogError, BatonError):
+    except (StorageError, RunLogError, BatonError, CheckpointError):
         # The baton is released and still carries the line.
         logged = False
     return Released(record=record, logged=logged, complete=complete)
@@ -648,6 +668,12 @@ def _record(
     )
 
 
+def _published_step(latest: Latest | None, epoch: int) -> int | None:
+    """The step of the newest checkpoint a session of ``epoch`` published, if any."""
+    checkpoints = () if latest is None else latest.checkpoints
+    return max((ref.step for ref in checkpoints if ref.epoch == epoch), default=None)
+
+
 def _lost_record(baton: Baton, segment: OpenSegment, latest: Latest | None) -> SegmentRecord:
     """The run-log line of a session that died, from the baton and LATEST alone.
 
@@ -657,11 +683,11 @@ def _lost_record(baton: Baton, segment: OpenSegment, latest: Latest | None) -> S
     moment the store has proof of, so its cost is a lower bound.
     """
     checkpoints = () if latest is None else latest.checkpoints
-    published = [ref.step for ref in checkpoints if ref.epoch == segment.epoch]
+    published = _published_step(latest, segment.epoch)
     earlier = [ref.step for ref in checkpoints if ref.epoch < segment.epoch]
     base = max(earlier, default=0)
-    if published:
-        end_step = max(published)
+    if published is not None:
+        end_step = published
     elif segment.last_checkpoint_step is not None:
         end_step = segment.last_checkpoint_step
     else:

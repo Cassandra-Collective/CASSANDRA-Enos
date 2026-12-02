@@ -118,6 +118,7 @@ The job is to make them runnable and to say exactly how to run them.
 | Burn rate (FR-RLY-12) | Required for every segment, as for the benchmark. 0 on a CPU |
 | A segment's hours | From claiming the baton to releasing it, so fetching and uploading checkpoints are counted. Tokens per second stays the trainer's own figure. A lost session is counted to its last heartbeat and flagged, and its end step is the last checkpoint it published |
 | Epoch in LATEST | Raised by every claim, not only by a takeover |
+| Where a segment ends (FR-RLY-12, FR-RLY-15) | At its last published checkpoint, read from LATEST, for a normal and a lost line alike. A run is complete only when the checkpoint of its last step is published |
 | Run identity (FR-RLY-05) | The baton fixes the run's config hash, seed and total steps at the first claim. A claim that brings others is refused |
 | Local-folder backend | Two modes: one with an atomic conditional write, one without, as a shared mounted Drive behaves, so the read-back claim of FR-RLY-06 is tested |
 | Relay test in CI | A four-segment relay on a CPU in fp32 must be bit-identical to an uninterrupted run, and the five-seed comparison of the real test also runs, with the tiny model |
@@ -173,6 +174,11 @@ Notes for whoever builds it:
   run log from a holder. After a fallback, pass the rejected checksums as
   `drop` to the next publish and call `amend_segment` with the real start
   step; piece 3 must test both.
+- The order for every checkpoint is `require_holder`, then
+  `publish_checkpoint`, then `heartbeat`. A segment ends, for the run log and
+  for completion, at its last published checkpoint, so `release` takes no
+  step from the trainer. If a claim fails after the baton was written, the
+  retry must be a takeover.
 - `prepare_run` reports when the uncommitted-code or memory override was
   used. FR-TRN-06 and FR-MOD-09 require both to be written to the run log.
 - Time, the device and storage are injected everywhere, so heartbeat ages,
