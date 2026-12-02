@@ -98,8 +98,10 @@ Decided by the engineer within those answers:
   member without Visual Studio's build tools still gets a clean run.
   `torch.compile` is optional, off by default and only ever used on Colab.
   The test still runs on Linux in CI, and on Windows wherever `cl` is on
-  PATH. The owner has since asked for the build tools to be installed on the
-  laptop; whether the test then passes there is not yet known.
+  PATH. The owner then asked for Visual Studio 2022 Build Tools (the C++
+  workload) to be installed on the laptop. Installing them does not put `cl`
+  on PATH: the test runs only from a shell where `vcvars64.bat` has been
+  called, such as the "x64 Native Tools Command Prompt".
 
 ## Verification
 
@@ -115,11 +117,18 @@ Result: lock check, formatter, linter, type checker and secret scan pass;
 316 tests passed and 1 skipped (the `torch.compile` test). "All checks
 passed."
 
+The skipped test was then run by itself from a shell with the compiler
+loaded (MSVC 14.44, after `vcvars64.bat`), and passed:
+
+```
+uv run --frozen pytest tests/test_trainer.py -k compiled
+```
+
 Not verified:
 
 - The same commit on Linux. CI runs when it is pushed; until then the Linux
   result of this commit is unknown.
-- `torch.compile` on Windows.
+- The whole suite in one run from a shell with the compiler loaded.
 - Anything on a T4, an L4 or an A100, or on Colab. This change does not touch
   what runs there.
 

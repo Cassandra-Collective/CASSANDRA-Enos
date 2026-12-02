@@ -169,7 +169,8 @@ uv run ruff format .    # apply the formatter
 On Windows, run `scripts/check.sh` from Git Bash, not from PowerShell, where
 `bash` can be the WSL launcher. `uv run pytest` works from either. The
 `torch.compile` test is skipped on Windows unless the Microsoft C++ compiler
-is on PATH. `.gitattributes` keeps every checkout on Unix line endings.
+(`cl`) is on PATH, which needs a shell where Visual Studio's `vcvars64.bat`
+has been called. `.gitattributes` keeps every checkout on Unix line endings.
 
 PyTorch is installed through one of two dependency groups that cannot be
 combined: `cpu` (the default, for tests and CI) and `cuda` (for Colab). To
