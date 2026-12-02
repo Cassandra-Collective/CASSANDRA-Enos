@@ -95,6 +95,24 @@ The job is to make them runnable and to say exactly how to run them.
 | `torch.compile` | Optional, off by default, not in the config hash. Snapshots always come from the plain model |
 | Pushing | The owner asked for each finished milestone to be pushed to `main` |
 | Checkpoint store (OI-2) | A private Hugging Face repository, built behind the storage interface after the local-folder backend passes the relay tests |
+| Implementation documents | One per reviewed piece of work, in `docs/implementations/`. No `memory/` folder: this file is the project's memory |
+| Checksums in the store | Chained. LATEST names the checkpoint's step and the SHA-256 of its manifest; the manifest names the SHA-256 and size of each file. Get takes the checksum the caller expects. The baton, the run log and LATEST are small JSON read with a version number |
+| Run-log append | Read, add the line, conditional put, retry on a lost race. The five storage operations stay five |
+| Dead sessions (FR-RLY-12) | The baton holds the open segment's details. Whoever next claims or takes over writes the dead session's run-log line, ending at its last checkpoint, with the reason `session_lost` |
+| Taking over (FR-RLY-08) | The baton records a session id beside the label. The holder's own new session may take over at once by the explicit command. Any other member may only when the baton is stale. Every takeover is recorded |
+| Publish guard | The baton carries an epoch that rises with every claim and takeover. A takeover rewrites LATEST with the new epoch, and publishing is a conditional put on LATEST, so a session that was taken over cannot publish. The holder also re-reads the baton first |
+| Retention (FR-RLY-04) | The last two verified checkpoints, plus every checkpoint named by a result record in the store. Evaluation writes its result record to `runs/<run>/results/` as well as to a local file. The store layout also gains `runs/<run>/config.json` and `runs/<run>/metrics/` |
+| Commit check on resume (FR-RLY-09) | Passes when the commit is the same, or when nothing under `src/`, `pyproject.toml` or `uv.lock` differs between the checkpoint's commit and the local one. Otherwise refused unless explicitly overridden; the override is written to the run log with both commits |
+| PyTorch version during a run | A segment is refused when `torch.__version__` differs from the run's. An explicit override is written to the run log with both versions |
+| Gate-run guard (FR-RLY-18) | `enos train` enforces it with no override. For a config that names G1 to G4, the first segment needs an acceptance record in the repository, committed by a member after the real test on Colab, for this commit or an earlier one with no later change under `src/`. The CPU test in CI never counts |
+| Acceptance tolerance (NFR-01, NFR-02) | The test measures its own spread: five uninterrupted runs, seeds 0 to 4, and the tolerance is the highest final validation loss minus the lowest. The relay and the mixed-GPU relay use seed 0. Seed 0 is also run twice uninterrupted and that difference is reported |
+| Acceptance run | A new `accept` config: the depth-12 benchmark model on the synthetic corpus, with a step count set from the G0 numbers so one run takes about ten minutes on an L4 |
+| Mixed-GPU relay (FR-RLY-17) | L4 and A100, both bf16, so the config is the same as the uninterrupted run's. A relay with a T4 is added only if G0 shows the team will train on T4s |
+| L4-hours (FR-EVL-06, NFR-15) | Wall-clock hours on L4 cards only. Hours on every type are reported by type, and compute units are the total across types. No conversion |
+| `eval` in milestone 4 | Validation loss only, through a read-only view of the store that can write nothing but result records |
+| Local-folder backend | Two modes: one with an atomic conditional write, one without, as a shared mounted Drive behaves, so the read-back claim of FR-RLY-06 is tested |
+| Relay test in CI | A four-segment relay on a CPU in fp32 must be bit-identical to an uninterrupted run, and the five-seed comparison of the real test also runs, with the tiny model |
+| Checkpoint writing | Tensors are written straight to files and hashed while streaming, never serialised in memory first |
 
 ## Where the work stands
 
@@ -104,46 +122,34 @@ benchmark. `docs/TRACEABILITY.md` has the status of every requirement.
 Everything was run on a CPU only. The G0 notebook has not yet been run on
 Colab by anyone.
 
-**Next: milestone 4, the relay** (FR-RLY-01 to 18, with NFR-01, 02, 05, 09,
-12, 15). The storage interface with a local-folder backend, checkpoints,
-baton, heartbeat and takeover, resume checks, the run log, the one-command
-relay turn with its notebook, the relay acceptance test in CI, written steps
-for the real one on Colab, and then the Hugging Face backend.
+**Now: milestone 4, the relay** (FR-RLY-01 to 18, with NFR-01, 02, 05, 09,
+12, 15). The owner answered the open questions on 2 December 2026; the answers
+are in the table above. Where an answer changes a requirement, `docs/SRS.md`
+is updated in the same commit as the code that implements it.
 
-Put these to the owner as multiple-choice questions before building. None is
-decided yet:
+The milestone is built in five pieces. Stop after each one and wait for the
+owner's review:
 
-1. **Acceptance tolerance.** NFR-01 and NFR-02 use the seed spread "measured
-   at G1", but FR-RLY-18 needs the acceptance test before G1. The test has to
-   measure its own spread: how many seeds, which statistic, and how large the
-   small acceptance run is.
-2. **Commit check on resume (FR-RLY-09).** An exact match blocks a months-long
-   run on any commit to the repository. Options: the turn checks out the run's
-   commit; an override that is recorded in the run log.
-3. **Dead sessions (FR-RLY-12, FR-RLY-08).** A session that dies cannot write
-   its run-log line. Who writes it, and may a member retake their own baton?
-   A slow session that was taken over must also be stopped from publishing a
-   checkpoint (a check of the baton before each publish).
-4. **PyTorch version changing during a run.** Colab images change. Refuse,
-   warn, or record only.
-5. **Mixed-GPU relay (FR-RLY-17).** Which GPU types. A T4 computes in fp16, so
-   a mix that includes it needs `train.allow_mixed_precision`.
-6. **L4-hours (FR-EVL-06, NFR-15).** What the figure means for segments on
-   other GPU types. Result records currently hold hours per GPU type and
-   count `l4_hours` on L4 cards only.
-7. **Hugging Face store.** The repository name, the name of the Colab secret
-   that holds each member's token, and adding the client library as a
-   dependency. Its `parent_commit` conditional write was read in old
-   documentation only; the storage quota and whether deleted checkpoints keep
-   counting are unconfirmed.
-8. **Storage interface details.** "Get verifies against its manifest" does not
-   fit the baton, the run log or LATEST, and the run log needs an append that
-   is not one of the five operations. The store layout also needs places for
-   the run's resolved config, metrics and result records.
-9. **Retention against evaluation (FR-RLY-04, FR-EVL-07).** Gate checkpoints
-   must be kept, but evaluation may only write result records. Retention can
-   read those records.
-10. **Gate-run guard (FR-RLY-18).** Whether the train command enforces it.
+1. The storage interface, the local-folder backend and checkpoints: atomic
+   write, chained checksums, retention, fallback.
+2. The baton, the run log and accounting.
+3. `enos train`, `enos relay`, `enos eval`, the resume checks and the relay
+   acceptance test on a CPU in CI.
+4. The relay notebook and the written steps for the real acceptance test on
+   Colab, including the mixed-GPU relay.
+5. The Hugging Face backend, only after the local backend passes every relay
+   test.
+
+Still to ask the owner, when it starts to block:
+
+- The Hugging Face repository name, the name of the Colab secret that holds
+  each member's token, and adding the client library as a dependency. Its
+  `parent_commit` conditional write was read in old documentation only; the
+  storage quota and whether deleted checkpoints keep counting are unconfirmed.
+- What a fresh Colab runtime prints for `torch.__version__`. The 2.10.0 pin is
+  unconfirmed against today's Colab.
+- Whether the G0 notebook worked when a member ran it. The `accept` config's
+  step count waits on the G0 numbers.
 
 Notes for whoever builds it:
 
