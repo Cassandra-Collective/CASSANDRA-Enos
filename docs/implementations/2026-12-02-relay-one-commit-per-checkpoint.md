@@ -139,9 +139,9 @@ segment has logged something. The Hub's limit is not published, so whether
 - The metrics, LATEST and the heartbeat stay commits of their own: the
   engineer. LATEST and the heartbeat are conditional writes and must be.
 
-**A sentence in the SRS the owner has not yet read:** the fourth point of
-"The Hugging Face store", *A checkpoint is one commit*. The decision is the
-owner's; the wording is the engineer's.
+**A sentence added to the SRS:** the fourth point of "The Hugging Face
+store", *A checkpoint is one commit*. The decision is the owner's and the
+wording the engineer's. The owner accepted the wording on 2 December 2026.
 
 ## Verification
 

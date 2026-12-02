@@ -252,15 +252,16 @@ Decided by the engineer within the working rules, for the owner to review:
 - `tests/conftest.py` sets `HF_HUB_OFFLINE=1`, so that a test that reached
   for the network by mistake would fail and not succeed.
 
-**Sentences in the SRS that the owner has not yet read.** The section "The
-Hugging Face store" under the storage interface is new. Its first and third
-points are the owner's decisions above. Its second, that a conditional put is
-per object and that a write which cannot get through in five minutes is a
-store failure, is the engineer's. NFR-07 now also says the token is read
-under the name `HF_TOKEN` "by the client library and never by the project's
-own code". NFR-06 now says the plan's quota, that a deleted object counts
-until a squash, and that the software squashes after every turn. All three
-are for the owner to accept or change.
+**Sentences added to the SRS, accepted by the owner on 2 December 2026.**
+The section "The Hugging Face store" under the storage interface is new. Its
+first and third points are the owner's decisions above. Its second, that a
+conditional put is per object and that a write which cannot get through in
+five minutes is a store failure, was the engineer's. NFR-07 now also says
+the token is read under the name `HF_TOKEN` "by the client library and never
+by the project's own code". NFR-06 now says the plan's quota, that a deleted
+object counts until a squash, and that the software squashes after every
+turn. The owner read all three in the report of this piece and accepted them
+as written.
 
 ## Verification
 

@@ -143,6 +143,7 @@ The job is to make them runnable and to say exactly how to run them.
 | Put on Hugging Face | Writes in place, then verifies against the checksum the Hub reports. An object that fails is removed |
 | Reclaiming storage | Deleted objects count against the quota until the history is squashed. `enos train` squashes after it releases the baton (`relay.compact_after_turn`); `enos relay compact` does it by hand. It is a capability beside the five storage operations, not a sixth |
 | One commit per checkpoint | Decided by the owner on 2 December 2026. `storage.Batched` (`put_files`, `delete_many`) is a second capability beside the five storage operations, and only the Hugging Face store has it. Publishing and retention use it where a store has it. See `docs/implementations/2026-12-02-relay-one-commit-per-checkpoint.md` |
+| SRS wording from piece 5 | The owner accepted all four additions on 2 December 2026: on the Hugging Face store a conditional put is per object and fails as a store failure after five minutes; a checkpoint is one commit; NFR-06 names the quota and the squash after every turn; NFR-07 says the client library reads `HF_TOKEN` and the project's code never handles a token |
 | Trusting the Hub's conditional write | Not until `check-store` has passed on the real repository. `relay.hub_conditional_write_atomic` is false, so every claim also reads back after 15 seconds |
 | `accept` checkpoint interval | 5 minutes, so the acceptance test uploads about 56 GiB and not 89 |
 | Local-folder backend | Two modes: one with an atomic conditional write, one without, as a shared mounted Drive behaves, so the read-back claim of FR-RLY-06 is tested |
@@ -186,6 +187,10 @@ owner's review:
    commit per checkpoint, is **built** on the same branch; see
    `docs/implementations/2026-12-02-relay-one-commit-per-checkpoint.md`.
 
+All five pieces are built and reviewed. Milestone 4 is finished as far as an
+AI session can take it: the owner merges the pull request, and the team runs
+the store check, the rehearsal and the real acceptance test on Colab.
+
 Still to ask the owner, when it starts to block:
 
 - The report of `enos relay check-store` on the real repository, run by a
@@ -194,10 +199,6 @@ Still to ask the owner, when it starts to block:
   speed, and whether the 100 GB quota follows a squash quickly enough.
 - Whether the Hub's unpublished limit on commits is met. A turn makes five
   commits per checkpoint, about 60 an hour in the acceptance test.
-- The owner has not yet accepted four additions to `docs/SRS.md` from piece
-  5: the section "The Hugging Face store" (a conditional put is per object
-  and fails as a store failure after five minutes; a checkpoint is one
-  commit, as a second capability), and the new wording of NFR-06 and NFR-07.
 - Whether a pass of `check-store` is enough to set
   `relay.hub_conditional_write_atomic`. Its two-writer line is evidence, not
   proof: see `docs/CHECKPOINT_STORE.md`.
