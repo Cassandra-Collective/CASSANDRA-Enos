@@ -53,8 +53,9 @@ val_interval = 300
 log_interval = 50
 
 [relay]
-# Proposed. Short enough that a ten-minute run writes checkpoints during
-# training and not only at its end, so periodic saves, heartbeats and
-# retention all happen on the real store. Each checkpoint is 2.79 GiB: measured
-# on a CPU, where it matched the software's arithmetic.
-checkpoint_interval_minutes = 3.0
+# Short enough that a ten-minute run writes one checkpoint during training
+# and one at its end, so periodic saves, heartbeats and retention all happen
+# on the real store. Each checkpoint is 2.79 GiB (measured on a CPU), and the
+# store's quota is 100 GB: at this interval the whole test uploads about
+# 56 GiB. At three minutes it would upload about 89 GiB.
+checkpoint_interval_minutes = 5.0

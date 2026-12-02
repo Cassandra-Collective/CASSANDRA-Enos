@@ -249,9 +249,9 @@ def test_a_command_must_be_told_which_store(
     assert code == 2
     assert "name the checkpoint store with --store or the ENOS_STORE variable" in err
 
-    code, _, err = run(capsys, "relay", "status", "--run", "x", "--store", "hf:team/enos")
+    code, _, err = run(capsys, "relay", "status", "--run", "x", "--store", "hf:not-a-repository")
     assert code == 2
-    assert "not built yet" in err
+    assert "hf:<organisation>/<repository>" in err
 
     for spec in (str(tmp_path / "store"), f"local:{tmp_path / 'store'}"):
         code, out, _ = run(capsys, "relay", "status", "--run", "tiny-seed0", "--store", spec)

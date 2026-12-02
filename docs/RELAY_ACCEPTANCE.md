@@ -39,14 +39,17 @@ run trained on a GPU, and the mixed relay really ran on two GPU types.
 
 ## Before you start
 
-- [ ] **The team's checkpoint store exists** and every member can write to
-      it. It is built in the last piece of this milestone. Until then only
-      the rehearsal below can be run.
+- [ ] **The team's checkpoint store exists**, every member can write to it,
+      and `PART = "check"` has passed on it. See
+      [CHECKPOINT_STORE.md](CHECKPOINT_STORE.md).
 - [ ] **At least one member can get an A100.** The mixed relay needs an L4 and
       an A100, and the guard has no override.
 - [ ] **The store has room.** A checkpoint of this model is 2.79 GiB (measured
-      on a CPU). Two are kept per run and there are eight runs: about 45 GiB
-      at the end. Whether the team's store allows that is not known.
+      on a CPU). The test uploads about 20 of them, 56 GiB, and keeps two per
+      run, 45 GiB, at the end. The free plan gives 100 GB, and deleted
+      checkpoints count until the history is squashed, which each turn does
+      when it ends. Do not start the test with other runs in the store, and
+      watch the organisation's storage page while it runs.
 - [ ] **The rehearsal has been done** and its three numbers are known (below).
 - [ ] **The step count is set.** `configs/accept.toml` has `total_steps =
       1200`, which is a guess. See "Set the step count".
@@ -124,6 +127,7 @@ then only the cell of their part.
 
 | Step | `PART` | Who | GPU | What |
 | --- | --- | --- | --- | --- |
+| 0 | `check` | One member | Any | Tries the store; a few minutes. Paste the report |
 | 1 | `seeds` | Member A | L4 | Six runs, about an hour |
 | 2 | `relay` | A, then B, then C, then D | L4 | One segment each |
 | 3 | `mixed` | A, then B, then C, then D | L4, A100, L4, A100 | One segment each |

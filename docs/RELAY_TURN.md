@@ -6,8 +6,10 @@ session. Checkpoints in the team's store carry the run from one segment to the
 next, and a baton says who may train right now.
 
 **Nothing in this guide has been run on Colab.** The software was built and
-tested on a CPU with a tiny model and a folder as the store. The team's store
-is not built yet. The first turn on a GPU is yours. If a step fails, the
+tested on a CPU with a tiny model, with a folder as the store and with a
+stand-in for the team's store. The first turn on a GPU is yours. Before the
+first turn of all, one member tries the store: see
+[CHECKPOINT_STORE.md](CHECKPOINT_STORE.md). If a step fails, the
 message and the cell it came from are what to report.
 
 ## What you do
@@ -24,9 +26,11 @@ message and the cell it came from are what to report.
    - `HOURS`: the session time you expect to have. Training stops 15 minutes
      before it, to save the last checkpoint and release the baton.
    - `CONFIG` and `SEED`: the run.
-   - `STORE`: the team's checkpoint store.
-5. *Runtime → Run all*, and leave the tab open.
-6. When it ends, read the last cell and tell the next member.
+   - `STORE`: the team's checkpoint store. It is already filled in.
+5. Make sure your Hugging Face token is a secret of this notebook, named
+   `HF_TOKEN` (the key icon in the left bar). Never paste it into a cell.
+6. *Runtime → Run all*, and leave the tab open.
+7. When it ends, read the last cell and tell the next member.
 
 To stop early, press the stop button once and wait. The segment is meant to
 save and release the baton. Nobody has confirmed yet that Colab's stop button
@@ -54,6 +58,10 @@ committed notebook must carry none.
    - trains, writing a checkpoint and a heartbeat every few minutes;
    - writes the last checkpoint and releases the baton.
 6. Shows the baton and the run log again.
+
+After it has released the baton, the command squashes the store's history,
+so that deleted checkpoints stop counting against the storage quota. It says
+how much the store held. This cannot be undone and loses no file.
 
 A refusal at the first step changes nothing in the store.
 
@@ -116,6 +124,8 @@ another member's baton once it is stale.
 ## Known limits
 
 - Nothing here has run on a GPU, on Colab, or against the team's store.
+- Until the team has seen `check-store` pass, every claim of the baton waits
+  15 seconds and reads it back.
 - Whether the stop button stops a segment cleanly in Colab is not known.
 - Whether 15 minutes is enough to upload a real checkpoint is not known.
 - An account label is not proof of who is typing it.

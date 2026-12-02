@@ -1,5 +1,6 @@
 """Shared fixtures. Every test runs on a CPU with a tiny model or no model at all."""
 
+import os
 import subprocess
 from collections.abc import Callable
 from pathlib import Path
@@ -11,6 +12,10 @@ import torch
 from cassandra_enos.clock import FakeClock
 from cassandra_enos.config import Config
 from cassandra_enos.provenance import CodeState
+
+# No test may reach Hugging Face. The client library reads this when it is first
+# imported, and would otherwise use a login saved on the machine without asking.
+os.environ["HF_HUB_OFFLINE"] = "1"
 
 REPO = Path(__file__).resolve().parents[1]
 CORPUS_MANIFEST = REPO / "data" / "synthetic-english" / "manifest.toml"

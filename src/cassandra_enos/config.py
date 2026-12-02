@@ -274,6 +274,13 @@ class RelayConfig:
     # A save that fails because the store fails is retried for this long
     # (proposed).
     save_retry_minutes: float = unhashed(5.0)
+    # After a turn has released the baton, reclaim the space that deleted
+    # checkpoints still hold, on a store that needs it (the Hugging Face store).
+    compact_after_turn: bool = unhashed(True)
+    # Whether a baton claim may rely on the Hugging Face store's conditional
+    # write alone. False until `enos relay check-store` has passed on the real
+    # repository; a claim is then also confirmed by reading it back (FR-RLY-06).
+    hub_conditional_write_atomic: bool = unhashed(False)
 
     def __post_init__(self) -> None:
         _require(self.retain_checkpoints >= 1, "relay.retain_checkpoints must be at least 1")

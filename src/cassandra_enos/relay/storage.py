@@ -24,7 +24,7 @@ import hashlib
 import re
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Protocol
+from typing import Protocol, runtime_checkable
 
 _CHUNK = 1 << 20
 _KEY_PART = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
@@ -166,6 +166,24 @@ class Storage(Protocol):
         the new version. Raises ``VersionConflictError`` when refused; the
         object is then unchanged by this call.
         """
+        ...
+
+
+@runtime_checkable
+class Reclaimable(Protocol):
+    """A store in which deleting an object does not free its space.
+
+    This is not part of the storage interface. It is a capability a backend
+    may have: the Hugging Face store keeps deleted objects in its history
+    until the history is squashed. A local folder has nothing to reclaim.
+    """
+
+    def compact(self) -> None:
+        """Free the space that deleted objects still hold."""
+        ...
+
+    def stored_bytes(self) -> int:
+        """Bytes the store holds, deleted objects not yet reclaimed included."""
         ...
 
 

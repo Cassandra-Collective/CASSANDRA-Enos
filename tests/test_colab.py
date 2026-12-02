@@ -322,6 +322,44 @@ def test_the_acceptance_notebook_needs_one_full_commit_for_every_run() -> None:
     assert "!git checkout" not in "\n".join(lines) or "{REVISION}" in "\n".join(lines)
 
 
+@pytest.mark.parametrize("notebook", [TURN, ACCEPTANCE], ids=lambda path: path.name)
+def test_a_relay_notebook_hands_the_token_on_without_showing_it(notebook: Path) -> None:
+    """NFR-07: the token goes from Colab's secrets to the environment, and nowhere else."""
+    lines = [line.strip() for line in code_lines(notebook)]
+    handover = 'os.environ["HF_TOKEN"] = userdata.get("HF_TOKEN")'
+    assert handover in lines
+    assert lines.index(handover) < next(
+        i for i, line in enumerate(lines) if line.startswith("!enos")
+    )
+    # Only for the team's store: a folder needs no token.
+    assert 'if STORE.startswith("hf:"):' in lines
+
+    mentions = [line for line in lines if "HF_TOKEN" in line and not line.startswith("#")]
+    assert mentions == [handover], "the token is named in one place only"
+    for line in lines:
+        assert "--token" not in line
+        if line.startswith("%env"):
+            assert line == "%env ENOS_STORE={STORE}", "%env prints what it sets"
+    assert not any(line.startswith("print") and "environ" in line for line in lines)
+    assert 'STORE = "hf:cassandra-collective/enos-checkpoints"' in lines
+
+
+def test_the_acceptance_notebook_can_try_the_store_before_anything_is_trained() -> None:
+    cells = code_cells(ACCEPTANCE)
+    check = next(cell for cell in cells if any("check-store" in line for line in cell))
+    assert re.fullmatch(r'assert PART == "check", ".*"', check[0])
+    assert check[1:] == ["!enos relay check-store --size-mb 256"]
+    assert "--compact" not in check[1], "squashing the history is never done unasked"
+    first_training = next(
+        index for index, cell in enumerate(cells) if any("enos train" in line for line in cell)
+    )
+    assert cells.index(check) < first_training
+    (command,) = [
+        c for c in enos_commands(ACCEPTANCE) if getattr(c, "relay_command", "") == "check-store"
+    ]
+    assert (command.size_mb, command.compact) == (256.0, False)
+
+
 def test_the_acceptance_config_is_ready_and_fits_what_the_test_needs() -> None:
     config = Config.named("accept")
     config.require_ready()

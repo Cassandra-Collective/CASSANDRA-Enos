@@ -82,6 +82,7 @@ from cassandra_enos.relay.runlog import (
 )
 from cassandra_enos.relay.storage import (
     ObjectNotFoundError,
+    Reclaimable,
     Storage,
     StorageChecksumError,
     StorageError,
@@ -603,6 +604,8 @@ def run_turn(
             f"the segment ended ({reason}) but the baton of run {run!r} is still held by "
             f"{request.account}"
         )
+    if config.relay.compact_after_turn:
+        compact_store(storage, say=say)
     return TurnResult(
         run=run,
         holding=holding,
@@ -613,6 +616,28 @@ def run_turn(
         fallback=loaded is not None and loaded.fallback,
         failed_saves=tuple(saver.failures),
     )
+
+
+def compact_store(storage: Storage, *, say: Say) -> bool:
+    """Reclaim the space deleted checkpoints still hold, where the store needs it.
+
+    Returns whether anything was done. A store that frees space on delete, as
+    a local folder does, is left alone. A failure is reported and not raised:
+    the turn is over and the baton is free, and the next turn tries again.
+    """
+    if not isinstance(storage, Reclaimable):
+        return False
+    try:
+        before = storage.stored_bytes()
+        storage.compact()
+    except StorageError as error:
+        say(f"the store's old checkpoints were not reclaimed: {error}")
+        return False
+    say(
+        f"the store held {before / 2**30:.1f} GiB before its history was squashed; "
+        "the Hub can take up to 36 hours to show the space as free"
+    )
+    return True
 
 
 def free_baton(

@@ -7,6 +7,7 @@ Built so far: ``config``, ``tokenizer``, ``data``, ``bench``, ``train``,
 
 import argparse
 import os
+import re
 import signal
 import sys
 import threading
@@ -69,14 +70,18 @@ from cassandra_enos.relay.accounting import (
 )
 from cassandra_enos.relay.baton import BatonError, BatonLostError, describe, read_baton
 from cassandra_enos.relay.checkpoint import CheckpointError, read_latest
+from cassandra_enos.relay.hf import HubStorage
+from cassandra_enos.relay.hub import HuggingFaceHub
 from cassandra_enos.relay.local import LocalFolderStorage
 from cassandra_enos.relay.resume import ResumeRefusedError
 from cassandra_enos.relay.runlog import RunLogError, SegmentRecord, read_run_log
-from cassandra_enos.relay.storage import Storage, StorageError
+from cassandra_enos.relay.storage import Reclaimable, Storage, StorageError
+from cassandra_enos.relay.storecheck import check_store
 from cassandra_enos.relay.turn import (
     TurnError,
     TurnRequest,
     TurnResult,
+    compact_store,
     default_run_name,
     free_baton,
     read_run_info,
@@ -253,8 +258,19 @@ def _bench(args: argparse.Namespace) -> int:
     return 0
 
 
-def _open_store(value: str | None) -> Storage:
-    """The checkpoint store named by ``--store`` or the ENOS_STORE variable."""
+_HUB_REPOSITORY = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._-]*")
+
+
+def _open_store(value: str | None, *, hub_atomic: bool = False) -> Storage:
+    """The checkpoint store named by ``--store`` or the ENOS_STORE variable.
+
+    ``hf:<organisation>/<name>`` is a Hugging Face repository; the token is
+    read by the client library from the HF_TOKEN environment variable, never
+    by this program. ``local:<folder>`` or a plain path is a local folder.
+
+    ``hub_atomic`` says whether a baton claim may rely on the Hugging Face
+    store's conditional write alone (``relay.hub_conditional_write_atomic``).
+    """
     spec = value or os.environ.get(STORE_VARIABLE, "")
     if not spec:
         raise CommandError(
@@ -262,7 +278,11 @@ def _open_store(value: str | None) -> Storage:
         )
     scheme, separator, rest = spec.partition(":")
     if separator and scheme == "hf":
-        raise CommandError("the Hugging Face store is not built yet; name a local folder")
+        if not _HUB_REPOSITORY.fullmatch(rest):
+            raise CommandError(
+                f"a Hugging Face store is named hf:<organisation>/<repository>, not {spec!r}"
+            )
+        return HubStorage(HuggingFaceHub(rest), atomic=hub_atomic)
     return LocalFolderStorage(Path(rest if separator and scheme == "local" else spec))
 
 
@@ -301,7 +321,7 @@ def _print_turn(result: TurnResult, total_steps: int) -> None:
 
 def _train(args: argparse.Namespace) -> int:
     config = _config_with_overrides(args)
-    storage = _open_store(args.store)
+    storage = _open_store(args.store, hub_atomic=config.relay.hub_conditional_write_atomic)
     stop = threading.Event()
 
     def on_interrupt(signum: int, frame: FrameType | None) -> None:
@@ -387,6 +407,11 @@ def _relay_status(args: argparse.Namespace) -> int:
     waiting = len(baton.lost) + len(baton.closed)
     if waiting:
         print(f"run log    {waiting} line(s) wait in the baton for the next claim")
+    if isinstance(storage, Reclaimable):
+        print(
+            f"store      {storage.stored_bytes() / 2**30:.1f} GiB held, all runs and old "
+            "versions included"
+        )
     lines = read_run_log(storage, args.run)
     print(f"run log    {len(lines)} segment(s)")
     for record in lines:
@@ -443,6 +468,39 @@ def _relay_usage(args: argparse.Namespace) -> int:
     _usage_table("per gate", by_gate(records))
     _usage_table("per account", by_account(records))
     return 0
+
+
+def _relay_compact(args: argparse.Namespace) -> int:
+    storage = _open_store(args.store)
+    if not isinstance(storage, Reclaimable):
+        print("This store frees space when an object is deleted. There is nothing to reclaim.")
+        return 0
+    return 0 if compact_store(storage, say=print) else 1
+
+
+def _relay_check_store(args: argparse.Namespace) -> int:
+    storage = _open_store(args.store)
+    report = check_store(
+        storage,
+        scratch=Path(args.scratch_dir) / "check-store",
+        clock=SystemClock(),
+        size_bytes=int(args.size_mb * 1_000_000),
+        races=args.races,
+        compact=args.compact,
+    )
+    for line in report.lines():
+        print(line)
+    print()
+    if report.ok:
+        print("Every check passed. Paste this report to the team.")
+        if isinstance(storage, HubStorage):
+            print(
+                "If this was the team's repository, relay.hub_conditional_write_atomic may now "
+                "be set to true, in one commit."
+            )
+    else:
+        print("At least one check FAILED. Do not start a run on this store. Paste this report.")
+    return 0 if report.ok else 1
 
 
 def _relay_accept(args: argparse.Namespace) -> int:
@@ -506,7 +564,7 @@ def _relay_accept(args: argparse.Namespace) -> int:
 
 def _eval_val_loss(args: argparse.Namespace) -> int:
     config = _config_with_overrides(args)
-    storage = _open_store(args.store)
+    storage = _open_store(args.store, hub_atomic=config.relay.hub_conditional_write_atomic)
     run = args.run or default_run_name(config, args.seed)
     pass_line = None
     pass_line_commit = ""
@@ -640,7 +698,8 @@ def build_parser() -> argparse.ArgumentParser:
     def store_argument(command: argparse.ArgumentParser) -> None:
         command.add_argument(
             "--store",
-            help=f"the checkpoint store: a folder. Default: the {STORE_VARIABLE} variable",
+            help="the checkpoint store: hf:<organisation>/<repository> or a folder. "
+            f"Default: the {STORE_VARIABLE} variable",
         )
 
     train = commands.add_parser(
@@ -709,6 +768,26 @@ def build_parser() -> argparse.ArgumentParser:
     usage.add_argument("--run", help="only this run")
     store_argument(usage)
     usage.set_defaults(handler=_relay_usage)
+    compact = relay_commands.add_parser(
+        "compact", help="reclaim the space deleted checkpoints still hold (Hugging Face store)"
+    )
+    store_argument(compact)
+    compact.set_defaults(handler=_relay_compact)
+    check = relay_commands.add_parser(
+        "check-store", help="try the checkpoint store and report what works"
+    )
+    check.add_argument(
+        "--size-mb", type=float, default=64.0, help="size of the file uploaded to measure speed"
+    )
+    check.add_argument("--races", type=int, default=5, help="rounds of two writers at once")
+    check.add_argument(
+        "--compact",
+        action="store_true",
+        help="also squash the whole store's history, which cannot be undone",
+    )
+    check.add_argument("--scratch-dir", default=str(DEFAULT_SCRATCH_DIR))
+    store_argument(check)
+    check.set_defaults(handler=_relay_check_store)
     accept_command = relay_commands.add_parser(
         "accept", help="compare the relay acceptance runs and write the acceptance record"
     )

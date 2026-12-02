@@ -93,6 +93,8 @@ def test_the_split_of_hashed_and_unhashed_fields_is_the_agreed_one() -> None:
         "relay.claim_confirm_seconds",
         "relay.final_save_minutes",
         "relay.save_retry_minutes",
+        "relay.compact_after_turn",
+        "relay.hub_conditional_write_atomic",
     }
 
 

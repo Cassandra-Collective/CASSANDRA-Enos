@@ -100,8 +100,12 @@ On Colab a turn is taken with `notebooks/relay_turn.ipynb`; see
 the relay acceptance test with `notebooks/relay_acceptance.ipynb`; see
 [docs/RELAY_ACCEPTANCE.md](docs/RELAY_ACCEPTANCE.md).
 
-None of this has been run on Colab or against the team's checkpoint store,
-which is not built yet.
+The team's store is a private Hugging Face repository, named as
+`--store hf:cassandra-collective/enos-checkpoints`; see
+[docs/CHECKPOINT_STORE.md](docs/CHECKPOINT_STORE.md).
+
+None of this has been run on Colab or against the team's checkpoint store.
+The store's code has run only against a stand-in.
 
 ## Check a change
 

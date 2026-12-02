@@ -316,8 +316,8 @@ The suite that judges the behaviour set is written apart from it and checked aga
 | NFR-03 | Portability | Every entry point shall run on Colab T4, L4 and A100 runtimes with stock PyTorch and no compiled extension of the project's own. | Must | Demo |
 | NFR-04 | Memory | The Enos training config shall fit within the 22.5 GB usable on an L4, shown by a short run before pretraining starts. | Must | Demo |
 | NFR-05 | Fault tolerance | An unplanned session end shall lose no more than one checkpoint interval of training. | Must | Demo |
-| NFR-06 | Storage | The checkpoint store shall hold the retained checkpoints of the flagship run and every gate checkpoint. At an estimated 7–9 GB per flagship checkpoint, the total has still to be sized against the quota of the Hugging Face repository chosen under OI-2. | Must | Analysis |
-| NFR-07 | Secrets | No credential shall be committed to the repository or left in a notebook's saved output. Tokens shall be read from Colab's secret store or the environment, and the repository shall be scanned for secrets on every change. | Must | Test |
+| NFR-06 | Storage | The checkpoint store shall hold the retained checkpoints of the flagship run and every gate checkpoint. At an estimated 7–9 GB per flagship checkpoint, the total has still to be sized against the quota of the Hugging Face repository chosen under OI-2. The organisation is on the free plan, for which the Hub's documentation gives 100 GB of private storage, and a deleted object keeps counting until the history is squashed. The software squashes it after every turn. Whether the quota then holds the flagship run is not known. | Must | Analysis |
+| NFR-07 | Secrets | No credential shall be committed to the repository or left in a notebook's saved output. Tokens shall be read from Colab's secret store or the environment, under the name `HF_TOKEN`, by the client library and never by the project's own code, and the repository shall be scanned for secrets on every change. | Must | Test |
 | NFR-08 | Access | Write access to the checkpoint store and to the repository's main branch shall be limited to the four team members. | Must | Inspection |
 | NFR-09 | Safe loading | Checkpoints shall be loaded only from the team's store, after a checksum match, and in a way that cannot execute code from the file. | Must | Test |
 | NFR-10 | Privacy | Logs and records shall identify accounts by a label, never by an email address. | Should | Inspection |
@@ -381,7 +381,13 @@ Every read and write of the checkpoint store goes through these five operations,
 | Delete | Remove an object. Used only by checkpoint retention. |
 | Conditional put | Write only if the object's version is the one the caller last read, or only if the object does not exist yet. Used for the baton, for LATEST, and to add a line to the run log. |
 
-A version is an opaque token that a caller may only compare and hand back. A backend may refuse a conditional put although the object did not change, so a caller that is refused reads the object again and decides from its content. A backend also states whether its conditional put is atomic; where it is not, a claim is confirmed by reading it back (FR-RLY-06). The limit of reading back: if another session's whole claim, its own read-back included, falls between one session's check and its write, or if the store takes longer than the delay to show a write, both sessions are told they hold the baton. The store then names one of them, and the other is stopped the next time it checks the baton, which it does before training and before every checkpoint.
+A version is an opaque token that a caller may only compare and hand back. A backend may refuse a conditional put although the object did not change, so a caller that is refused reads the object again and decides from its content. A backend also states whether its conditional put is atomic; where it is not, a claim is confirmed by reading it back (FR-RLY-06). The Hugging Face store is treated as not atomic until `enos relay check-store` has passed on the team's repository. The limit of reading back: if another session's whole claim, its own read-back included, falls between one session's check and its write, or if the store takes longer than the delay to show a write, both sessions are told they hold the baton. The store then names one of them, and the other is stopped the next time it checks the baton, which it does before training and before every checkpoint.
+
+**The Hugging Face store.** Every write is a commit, and the repository has one head for all runs. Three things follow. The owner decided the first and the third on 2 December 2026; the second is how a per-object conditional put was built on a per-repository check.
+
+- *Put writes in place, then verifies.* An object is committed under its final name and then compared with the checksum the Hub reports for it: the SHA-256 for a file in large-file storage, the git blob id for a small one. An object that fails is removed and the put is refused. A checkpoint's objects go into a folder nothing refers to until LATEST is switched, which is the temporary name FR-RLY-03 asks for.
+- *A conditional put is per object.* The Hub refuses a commit whose parent is no longer the head, and any commit moves the head. A refusal therefore leads to reading the object again: only a change to the object itself is a conflict. A write that cannot get through within five minutes is a store failure, not a conflict.
+- *Deleting does not free storage.* The Hub keeps old versions until the history is squashed. A store may therefore offer to reclaim space. This is a capability beside the five operations, not a sixth: only the Hugging Face store has it. The train command uses it after it has released the baton.
 
 ### Commands
 
@@ -391,7 +397,7 @@ A version is an opaque token that a caller may only compare and hand back. A bac
 | tokenizer | Trains or loads a tokenizer and prints its hash | FR-DAT-01 to 04 |
 | data | Downloads, verifies and tokenises shards | FR-DAT-05 to 09 |
 | train | Runs one segment of a run: claim, resume, train, save, release. Needs the account label, the burn rate and the session time. Can take a baton over | FR-TRN, FR-RLY |
-| relay | `status` shows the baton and the run log; `release` frees the caller's own baton after their session died; `takeover` takes a stale baton over and frees it; `usage` sums compute units, hours and tokens; `accept` compares the acceptance runs and writes the acceptance record | FR-RLY-05 to 08, FR-RLY-16 to 18, NFR-15 |
+| relay | `status` shows the baton and the run log; `release` frees the caller's own baton after their session died; `takeover` takes a stale baton over and frees it; `usage` sums compute units, hours and tokens; `accept` compares the acceptance runs and writes the acceptance record; `check-store` tries the checkpoint store and reports what works; `compact` reclaims the space deleted checkpoints still hold | FR-RLY-05 to 08, FR-RLY-16 to 18, NFR-15 |
 | eval | Computes validation loss, CORE, chat evaluation or the behaviour test, and writes a result record to the store and to a file. Only `val-loss` is built | FR-EVL, FR-FTN-10 |
 | ablate | Runs an ablation's variants and builds its comparison table | FR-ABL |
 | finetune | Runs chat fine-tuning from a base checkpoint | FR-FTN-01 to 03 |
@@ -444,9 +450,10 @@ None of these has been measured. Each names what changes if it turns out wrong.
 | FineWeb and ClimbMix | Pretraining and validation text | Licences to be recorded (NFR-11) |
 | GPT-2 tokenizer | G1 and G2 | OpenAI's vocabulary files are kept in the repository under their Modified MIT licence and checked against pinned hashes on load. Encoding is done by the tiktoken library |
 | NumPy, safetensors, tiktoken | Token shards, checkpoint tensors, byte-pair encoding | Pinned in the lock file |
+| huggingface_hub | The checkpoint store | 2.5.0 in the lock file. It brings the Hub's own transfer extension, `hf-xet`, which is not code of this project |
 | nanochat's CORE evaluation and its task data | G3 | MIT; notice kept |
 | Chat fine-tuning and evaluation data | G4 | nanochat's pipeline uses SmolTalk, ARC, GSM8K, HumanEval and MMLU. The Enos mix is TBD (OI-7) |
-| Checkpoint store backend | Relay | A private Hugging Face repository (OI-2, resolved). Not yet built or tried |
+| Checkpoint store backend | Relay | A private Hugging Face repository (OI-2, resolved). Built, and tried only against a stand-in |
 | Open-weight generator model | Behaviour set | TBD (OI-6) |
 
 ## Verification and acceptance: gate criteria and traceability
@@ -522,7 +529,7 @@ The first seven come from the roadmap. The last four were found while writing th
 | ID | Issue | Blocks | From |
 | --- | --- | --- | --- |
 | OI-1 | Each account's real compute units per month, and its burn rate per GPU type. | FR-BEN-02, NFR-15 | Roadmap |
-| OI-2 | The checkpoint store backend: a private Hugging Face repository or a shared Drive. **Resolved on 1 December 2026:** a private Hugging Face repository, built behind the storage interface after the local-folder backend passes the relay tests. Still to be measured on the real repository: capacity against the account quota, upload speed from Colab, and the conditional write. | NFR-06 until the capacity is sized | Roadmap |
+| OI-2 | The checkpoint store backend: a private Hugging Face repository or a shared Drive. **Resolved on 1 December 2026:** a private Hugging Face repository, built behind the storage interface after the local-folder backend passes the relay tests. Still to be measured on the real repository: capacity against the account quota, upload speed from Colab, and the conditional write. The repository is `cassandra-collective/enos-checkpoints`. The backend is built and has run only against a stand-in; `enos relay check-store` is how a member measures those three. | NFR-06 until the capacity is sized | Roadmap |
 | OI-3 | Workstream owners. | Every requirement group | Roadmap |
 | OI-4 | The split of hours between members and gates. | NFR-15 | Roadmap |
 | OI-5 | Behaviour-test pass lines for each category. | FR-FTN-10, G4 | Roadmap |
@@ -544,7 +551,8 @@ These are not open decisions, because the four ablations set them: the Enos corp
 - Whether the Enos config fits a 22.5 GB L4 is not verified.
 - That the G1 and G2 lines are defined on FineWeb with the GPT-2 tokenizer is from memory, to be confirmed in modded-nanogpt's code.
 - nanochat's licence and script layout were read from its repository page on 1 December 2026. Its CORE script was not read line by line, so the work needed to port it is unknown.
-- The Hugging Face client library documents a `parent_commit` argument that makes a commit fail when the branch has moved. This was read in the documentation for library versions 0.9 to 0.17 on 1 December 2026. It is not confirmed for the current version and has not been tried. FR-RLY-06 depends on it.
+- The Hugging Face client library documents a `parent_commit` argument that makes a commit fail when the branch has moved. This was read again on 2 December 2026 in the documentation and the source of version 2.5.0, the version now locked. Neither says which error a refusal raises, or that the check is atomic. It has not been tried on the real service. FR-RLY-06 depends on it, and until `enos relay check-store` has passed there, a claim is also confirmed by reading it back.
+- The Hugging Face backend has run only against a stand-in written from that documentation. Upload speed, the quota, rate limits and behaviour under Xet storage are unknown.
 - The 7–9 GB checkpoint size is the roadmap's estimate and not a measurement.
 - No dataset licence and no generator licence has been checked.
 - The diagrams show the intended design. Most of what they show is not built yet.

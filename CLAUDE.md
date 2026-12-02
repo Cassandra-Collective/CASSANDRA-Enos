@@ -136,6 +136,14 @@ The job is to make them runnable and to say exactly how to run them.
 | PyTorch build tag | Only the release counts (2.10.0). The build tag (`+cu126`) does not; the full string is still written in every run-log line |
 | Evaluating code (FR-EVL-06) | A result record names the commit that evaluated. Evaluation is refused when the code that affects results differs from the training commit, unless overridden, and the record then says so |
 | Notebooks | `relay_turn.ipynb` for a turn and nothing else; `relay_acceptance.ipynb` for a member's part of the acceptance test |
+| Checkpoint repository | `cassandra-collective/enos-checkpoints`, a private model repository on Hugging Face. The organisation is on the free plan: 100 GB of private storage by the Hub's documentation |
+| Token (NFR-07) | The Colab secret and the environment variable are both named `HF_TOKEN`. The client library reads it. The project's code never handles a token, and a notebook copies the secret to the environment without printing it |
+| `huggingface_hub` | A normal dependency, 2.5.0 in the lock file. No test uses the network: `tests/conftest.py` forces the library offline |
+| `enos relay check-store` | Tries a store in a scratch folder and reports. It is how the team measures the real repository, since no AI session can |
+| Put on Hugging Face | Writes in place, then verifies against the checksum the Hub reports. An object that fails is removed |
+| Reclaiming storage | Deleted objects count against the quota until the history is squashed. `enos train` squashes after it releases the baton (`relay.compact_after_turn`); `enos relay compact` does it by hand. It is a capability beside the five storage operations, not a sixth |
+| Trusting the Hub's conditional write | Not until `check-store` has passed on the real repository. `relay.hub_conditional_write_atomic` is false, so every claim also reads back after 15 seconds |
+| `accept` checkpoint interval | 5 minutes, so the acceptance test uploads about 56 GiB and not 89 |
 | Local-folder backend | Two modes: one with an atomic conditional write, one without, as a shared mounted Drive behaves, so the read-back claim of FR-RLY-06 is tested |
 | Relay test in CI | A four-segment relay on a CPU in fp32 must be bit-identical to an uninterrupted run, and the five-seed comparison of the real test also runs, with the tiny model |
 | Checkpoint writing | The safetensors library writes the tensors straight to files, with no serialised copy in memory (measured: 1 MiB extra for 256 MiB). Each file is then hashed by reading it back in chunks. The trainer's snapshot is the one copy of the state in host memory |
@@ -170,14 +178,17 @@ owner's review:
    `docs/implementations/2026-12-02-relay-notebooks-and-colab-steps.md`.
    Nothing in it has been opened on Colab.
 5. The Hugging Face backend, only after the local backend passes every relay
-   test.
+   test. **Built**, on the same branch; see
+   `docs/implementations/2026-12-02-relay-hugging-face-store.md`. It has run
+   only against a stand-in. No AI session may run it against the real
+   repository: the tests force the client library offline.
 
 Still to ask the owner, when it starts to block:
 
-- The Hugging Face repository name, the name of the Colab secret that holds
-  each member's token, and adding the client library as a dependency. Its
-  `parent_commit` conditional write was read in old documentation only; the
-  storage quota and whether deleted checkpoints keep counting are unconfirmed.
+- The report of `enos relay check-store` on the real repository, run by a
+  member on Colab. Until it has passed, `relay.hub_conditional_write_atomic`
+  stays false. Above all: whether two writers at once are refused, the upload
+  speed, and whether the 100 GB quota follows a squash quickly enough.
 - What a fresh Colab runtime prints for `torch.__version__`. The 2.10.0 pin is
   unconfirmed against today's Colab.
 - Whether the G0 notebook worked when a member ran it, and what the
@@ -237,7 +248,7 @@ change the pin, edit both groups in `pyproject.toml`, run `uv lock`, and update
 
 ```
 docs/                 ROADMAP, SRS, diagrams, TRACEABILITY, G0_BENCHMARK, RELAY_TURN,
-                      RELAY_ACCEPTANCE
+                      RELAY_ACCEPTANCE, CHECKPOINT_STORE
 docs/implementations/ one document per reviewed piece of work, and its template
 configs/              named configs: tiny (tests), bench (G0), accept (the relay
                       acceptance test), g1, g2, enos (provisional)
@@ -256,12 +267,15 @@ src/cassandra_enos/
   state.py            tensors and JSON for checkpoints, no pickle
   relay/              storage interface, local-folder backend, checkpoints in the store,
                       baton, run log, accounting, resume checks, the relay turn,
-                      the acceptance record and the gate-run guard
+                      the acceptance record and the gate-run guard, the
+                      Hugging Face store (hub.py is the only code that talks
+                      to Hugging Face) and the store check
   eval/               validation loss, pass lines, result records, evaluating a run
   bench.py            the G0 benchmark: a batch-size sweep driving the trainer
   accounts.py         account labels; an email address is refused
   device.py, provenance.py, clock.py, metrics.py, cli.py
-tests/                CPU tests, one file per module
+tests/                CPU tests, one file per module; fake_hub.py stands in for
+                      Hugging Face
 tools/                make_synthetic_corpus.py, colab_install.py
 scripts/              check.sh, secret_scan.sh
 .github/workflows/    CI
