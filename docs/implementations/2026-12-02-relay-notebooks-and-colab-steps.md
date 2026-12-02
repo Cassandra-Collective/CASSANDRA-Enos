@@ -76,7 +76,16 @@ One setting, `PART`, chooses a member's job:
 | `mixed` | The same for `accept-mixed` |
 | `compare` | `enos eval val-loss` for all eight runs, `enos relay accept`, and the record printed |
 
-Three choices keep a member from spoiling the test:
+The first part of every run name is the notebook's `TEST` setting. An
+uninterrupted run that was stopped and continued is a relay, and the
+comparison refuses it. Nothing deletes a run from the store, so the way to
+start a test again is a new name: `TEST = "accept2"` gives eight new runs.
+The rehearsal uses `TEST = "rehearsal"`.
+
+Four choices keep a member from spoiling the test:
+
+- **The six uninterrupted runs are done first and alone**, and the notebook
+  and the steps both say not to interrupt them.
 
 - **Each part's cell begins with `assert PART == "..."`.** A member on the
   relay part cannot start the six seed runs, even with *Run all*.
@@ -97,10 +106,11 @@ one-account rehearsal on Colab's own disk.
 - **Before you start**: the store exists, someone can get an A100, the store
   has room, the rehearsal is done, the step count is set, one commit is agreed.
 - **The rehearsal**: one member, one L4, one session, about two hours. It
-  answers what nobody knows: the runtime's PyTorch version, the GPU's name as
-  the software sees it, whether the checkout is clean, tokens per second,
-  memory, whether the stop button stops a segment cleanly, and whether the
-  comparison is informative.
+  answers what nobody knows: free disk, the runtime's PyTorch version, the
+  GPU's name as the software sees it, whether the checkout is clean, tokens
+  per second, memory, whether the stop button stops a segment cleanly, and
+  whether the comparison is informative. The stop button is tried during a
+  relay segment, where one more segment does no harm.
 - **Set the step count**: the formula, and the three values that change
   together in one commit. A test fails if the notebook and the config disagree.
 - **The test**: a table of who runs which part on which GPU in which order.
@@ -191,6 +201,15 @@ Decided by the engineer within those answers:
 - **No test trains the `accept` config.** One step of it writes 2.79 GiB.
   The tests check that it loads, is ready, fits an L4 by the estimate and
   matches the notebook.
+- **The stop button is described as unconfirmed.** The command stops cleanly
+  on an interrupt; whether Colab's stop button delivers one, and waits for
+  the save, is not known. The notebook and the guide say what to do if the
+  cell ends without the baton being freed.
+- **A test that mid-run saves change nothing.** The uninterrupted runs save
+  every three minutes and the relay segments mostly at their end. The CI
+  acceptance test uses a clock that never moves, so it never saved mid-run. A
+  turn test now shows a run with frequent saves is bit-identical to one
+  without.
 
 ## Verification
 
@@ -202,8 +221,9 @@ scripts/check.sh
 ```
 
 Result: lock check, formatter, linter, type checker and secret scan pass;
-568 tests passed and 1 skipped (the `torch.compile` test). 19 are new. The
-tests took 118 seconds.
+571 tests passed and 1 skipped (the `torch.compile` test). 22 are new. The
+tests took 119 seconds. On GitHub CI (Linux) the first commit of this piece
+passed.
 
 What the tests show about the notebooks, by reading them and never by running
 them:
@@ -216,6 +236,7 @@ them:
   right seeds; evaluates exactly those runs; compares them under the names
   they were trained under; guards each part; and takes a full commit hash.
 - Its segment length is a quarter of the config's steps.
+- With another `TEST` name every command names another set of eight runs.
 
 **The acceptance model on the laptop.** With two fields overridden so a CPU
 could do it in a minute (fp32, one sequence per step), the commands the
@@ -258,9 +279,18 @@ Not verified:
 - **Whether the test is informative** on a GPU. The rehearsal answers it.
 - **The written steps.** They were written from the code, and nobody has
   followed them.
-- **Linux**, until CI has run on the pull request.
+- **Linux, for the last commit of this piece**, until CI has run on it.
 
 Known limits:
+
+- This piece changed `pyproject.toml`, to add a lint rule for notebooks. The
+  gate-run guard and the resume check treat any change to that file as a
+  change to the code that affects results. The same edit made after the
+  acceptance test would void its record, and made during a run would need the
+  code-change override. The owner chose the three paths; whether tool
+  settings in that file should count is a question for them.
+- If one of the six uninterrupted runs is interrupted in the real test, all
+  eight runs are trained again under a new name. There is no cheaper way.
 
 - The rehearsal cannot include the mixed relay: changing the runtime's GPU
   type discards Colab's disk, and with it the store.

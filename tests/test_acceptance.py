@@ -290,6 +290,10 @@ def test_a_record_survives_a_round_trip() -> None:
         ({"mixed": mixed(3.3, gpus=("L4",))}, "at least two GPU types"),
         ({"mixed": run("m", 1, 3.3, training_segments=4)}, "must use the relay's seed 0"),
         ({"repeat": run("p", 0, 3.3, training_segments=2)}, "should be uninterrupted"),
+        (
+            {"seeds": [*seeds()[:4], run("accept-seed4", 4, 3.3, training_segments=2)]},
+            "'accept-seed4' should be uninterrupted",
+        ),
         ({"relay": relay(3.31, config_hash="d" * 64)}, "different configs"),
         ({"relay": relay(3.31, code_commit="e" * 40)}, "different code"),
         ({"relay": relay(3.31, eval_precision="fp16")}, "different precisions"),
@@ -303,6 +307,7 @@ def test_a_record_survives_a_round_trip() -> None:
         "mixed-on-one-gpu",
         "mixed-seed",
         "repeat-relayed",
+        "a-seed-run-that-was-continued",
         "config",
         "code",
         "precision",

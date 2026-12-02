@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import torch
 
 from cassandra_enos.accounts import AccountLabelError
 from cassandra_enos.clock import FakeClock
@@ -41,6 +42,7 @@ from cassandra_enos.relay.checkpoint import (
     NoUsableCheckpointError,
     checkpoint_key,
     latest_key,
+    load_checkpoint,
     read_latest,
 )
 from cassandra_enos.relay.local import LocalFolderStorage
@@ -288,6 +290,37 @@ def test_a_checkpoint_is_written_at_the_interval_and_at_the_end(
     assert list(published)[-1] == 24
     assert all(0 <= at - published[step] < 15 for step, at in watched.heartbeats)
     assert read_run_log(watched, RUN)[0].end_step == 24
+
+
+def test_saving_during_a_run_does_not_change_the_run(
+    storage: LocalFolderStorage, turn: Turn, quick: Config, tmp_path: Path
+) -> None:
+    """A run with checkpoints every few steps ends exactly where one without ends.
+
+    The acceptance test compares uninterrupted runs, which save during
+    training, with relay segments, which may only save at their end.
+    """
+    quiet = turn(storage, run="saves-at-the-end", max_steps=None)
+    assert quiet.report.checkpoints == 1
+
+    frequent = quick.with_overrides({"relay.checkpoint_interval_minutes": 0.1})
+    busy = turn(
+        storage, run="saves-often", config=frequent, max_steps=None, clock=TickingClock(1.0)
+    )
+    assert busy.report.checkpoints >= 4
+    assert frequent.canonical_hash() == quick.canonical_hash(), "the interval is not hashed"
+
+    finals = []
+    for run in ("saves-at-the-end", "saves-often"):
+        loaded = load_checkpoint(storage, run, scratch=tmp_path / "read")
+        assert loaded is not None
+        finals.append(loaded.snapshot)
+    first, second = finals
+    assert first.state == second.state
+    for mine, theirs in ((first.weights, second.weights), (first.optimizer, second.optimizer)):
+        assert mine.keys() == theirs.keys()
+        for name, value in mine.items():
+            assert torch.equal(value, theirs[name]), name
 
 
 # Who may train (FR-RLY-05, FR-RLY-08)

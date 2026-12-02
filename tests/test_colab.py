@@ -43,6 +43,7 @@ VARIABLES = {
     "SEGMENT_STEPS": "250",
     "RECORD_DIR": "/content/relay_acceptance",
     "MIXED_ARG": "--mixed accept-mixed",
+    "TEST": "accept",
 }
 TURN = REPO / "notebooks" / "relay_turn.ipynb"
 ACCEPTANCE = REPO / "notebooks" / "relay_acceptance.ipynb"
@@ -266,7 +267,34 @@ def test_the_acceptance_notebook_evaluates_and_compares_exactly_those_runs() -> 
     # The record is written outside the checkout, which must stay clean.
     assert accept.out_dir == "/content/relay_acceptance"
     lines = code_lines(ACCEPTANCE)
-    assert 'MIXED_ARG = "" if REHEARSAL else "--mixed accept-mixed"' in lines
+    assert 'MIXED_ARG = "" if REHEARSAL else f"--mixed {TEST}-mixed"' in lines
+
+
+def test_a_test_that_must_be_started_again_gets_new_run_names() -> None:
+    """An interrupted uninterrupted run cannot be used, and nothing deletes a run."""
+    lines = code_lines(ACCEPTANCE)
+    assert 'TEST = "accept"' in lines
+    assert 'MIXED_ARG = "" if REHEARSAL else f"--mixed {TEST}-mixed"' in lines
+    named = [line for line in lines if line.startswith("!enos") and "--run" in line]
+    assert len(named) == 20
+    assert all("--run {TEST}-" in line for line in named), "every run carries the test's name"
+    (accept,) = [line for line in lines if line.startswith("!enos relay accept")]
+    assert "accept-" not in accept, "the comparison names its runs by the test's name too"
+    assert accept.count("{TEST}-") == 7
+
+    # With another name, every command still parses and names another set of runs.
+    again = dict(VARIABLES, TEST="accept2", MIXED_ARG="--mixed accept2-mixed")
+    parser = cli.build_parser()
+    runs: set[str] = set()
+    for line in lines:
+        if line.startswith("!enos "):
+            filled = re.sub(r"\{(\w+)\}", lambda match: again[match.group(1)], line[1:])
+            arguments = parser.parse_args(shlex.split(filled)[1:])
+            runs.update(getattr(arguments, "seeds", None) or [])
+            if getattr(arguments, "run", None):
+                runs.add(arguments.run)
+    assert len(runs) == 8
+    assert all(run.startswith("accept2-") for run in runs)
 
 
 def test_each_part_of_the_acceptance_notebook_refuses_to_run_as_another_part() -> None:

@@ -28,8 +28,11 @@ message and the cell it came from are what to report.
 5. *Runtime → Run all*, and leave the tab open.
 6. When it ends, read the last cell and tell the next member.
 
-To stop early, press the stop button once and wait. The segment saves and
-releases the baton. Pressing it twice aborts without saving.
+To stop early, press the stop button once and wait. The segment is meant to
+save and release the baton. Nobody has confirmed yet that Colab's stop button
+does this: if the cell ends without the line `the baton is free`, the baton
+is still held by you. Free it with `enos relay release`, below. Pressing stop
+twice aborts without saving.
 
 Before you save a copy of the notebook anywhere, clear its outputs: a
 committed notebook must carry none.

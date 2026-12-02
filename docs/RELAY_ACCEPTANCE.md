@@ -23,6 +23,9 @@ the synthetic corpus in the repository. Nothing is downloaded.
 | `accept-relay` | 0 | Four segments | Four members in turn, L4 |
 | `accept-mixed` | 0 | Four segments | Four members in turn: L4, A100, L4, A100 |
 
+The first part of each name is the notebook's `TEST` setting, `accept` unless
+the team chose another. Every member uses the same one.
+
 The comparison, on each run's final validation loss:
 
 - **Tolerance**: the highest loss among the five seeds minus the lowest.
@@ -58,30 +61,38 @@ one member about two hours of one L4 and answers what nobody knows yet.
 
 1. Open `notebooks/relay_acceptance.ipynb` in Colab on an **L4**.
 2. Set `ACCOUNT_LABEL`, `BURN_RATE`, `REVISION` (the full commit hash),
-   `STORE = "/content/enos-store"` and `REHEARSAL = True`.
-3. Run the first three code cells. Write down what the install prints:
+   `TEST = "rehearsal"`, `STORE = "/content/enos-store"` and
+   `REHEARSAL = True`.
+3. In a new cell, run `!df -h /content`. The rehearsal writes about 40 GiB.
+   If less is free, stop here and tell the team.
+4. Run the first three code cells. Write down what the install prints:
    - the **PyTorch version** of the runtime, and whether the installer
      replaced it;
    - the **GPU** as the software names it. It must say `L4`;
    - whether `git status --porcelain` printed anything. It must print nothing.
-4. Set `PART = "seeds"` and run the first three cells and the seeds cell.
-   From the first run's log lines, write down:
+5. Set `PART = "seeds"` and run the first three cells and the seeds cell.
+   **Do not interrupt it.** From the first run's log lines, write down:
    - **tokens per second**, and the minutes one run took;
    - **GPU memory**. If the run stops for lack of memory, the config's batch
-     size must come down before the test;
-   - during one run, press the **stop button once** and note whether the
-     segment saves and releases. Then run the cell again: it continues.
-5. Set `PART = "relay"` and run the relay cell four times. The last status
-   must say the run is complete.
-6. Set `PART = "compare"` and run the compare cell. The line for
-   `accept-mixed` reports no checkpoint; that is expected here.
-7. Read what it prints:
+     size must come down before the test.
+6. Set `PART = "relay"` and run the relay cell until the last status says the
+   run is complete: four times, or five with the stop test below.
+   - During one segment, press the **stop button once** and wait. Note
+     whether the cell ends with `the baton is free`. This is the place to
+     try it: a relay may have more than four segments, an uninterrupted run
+     may not have more than one.
+   - If the cell ended without that line, run
+     `!enos relay release --run rehearsal-relay --account LABEL`, and tell
+     the team: the stop button does not stop a segment cleanly on Colab.
+7. Set `PART = "compare"` and run the compare cell. The line for
+   `rehearsal-mixed` reports no checkpoint; that is expected here.
+8. Read what it prints:
    - the **tolerance** and the **relay's difference**;
    - the **repeat's difference**. If the same seed twice differs by more than
      the five seeds do, the command prints a warning. The comparison then
      cannot tell a broken relay from ordinary noise. Stop and tell the team
      before running the real test: its design has to change first.
-8. Check the disk: `!du -sh /content/enos-store` shows what eight runs take.
+9. Check the disk: `!du -sh /content/enos-store` shows what seven runs take.
 
 Colab's own disk is lost with the session, so the rehearsal has to finish in
 one session, or be started again.
@@ -118,15 +129,21 @@ then only the cell of their part.
 | 3 | `mixed` | A, then B, then C, then D | L4, A100, L4, A100 | One segment each |
 | 4 | `compare` | One member | L4 | Eight evaluations and the comparison |
 
-- Steps 1 to 3 can overlap: they are different runs.
+- Do step 1 first and alone. Steps 2 and 3 are different runs and can
+  overlap with each other.
 - Within step 2 and step 3 the order is strict. The software enforces it:
   a member who starts while another holds the baton is refused.
 - **A relay is finished when its status says the run is complete**, not after
   four commands. If a segment stopped early, one more turn finishes it.
-- If a session dies, the member sets nothing special in this notebook: they
-  wait until `enos relay status` reports the baton as stale, or free their
-  own with `!enos relay release --run accept-relay --account LABEL`, and run
-  the cell again.
+- If a session dies during a **relay** segment, the member frees their own
+  baton with `!enos relay release --run accept-relay --account LABEL` and
+  runs the cell again. A relay may have more than four segments.
+- If a session dies during one of the **six uninterrupted runs**, that run
+  can no longer be used: continued, it would be a relay, and the comparison
+  refuses it. Nothing deletes a run from the store. Start the test again
+  under a new name: every member sets `TEST = "accept2"` and all eight runs
+  are trained again. The six uninterrupted runs are the first step for that
+  reason: do them first, and start the relays only when all six are complete.
 - Step 4 must be done by one member on one GPU type, so that all eight losses
   are measured the same way. The comparison refuses otherwise.
 
