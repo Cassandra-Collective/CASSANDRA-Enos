@@ -31,7 +31,7 @@ from cassandra_enos.clock import Clock, SystemClock
 from cassandra_enos.config import Config, RelayConfig
 from cassandra_enos.device import DeviceInfo
 from cassandra_enos.metrics import ConsoleSink, JsonlSink, MetricsSink, TeeSink
-from cassandra_enos.provenance import CodeState, paths_differ, repo_root
+from cassandra_enos.provenance import CodeState, repo_root, result_code_differs
 from cassandra_enos.relay.acceptance import require_acceptance_for_gate
 from cassandra_enos.relay.baton import (
     BatonError,
@@ -404,7 +404,7 @@ def run_turn(
         raise TurnError("the time budget must be a positive number of hours")
     repository = repository or repo_root()
     differs: CodeComparison = code_differs or (
-        lambda old, new: paths_differ(old, new, root=repository)
+        lambda old, new: result_code_differs(old, new, root=repository)
     )
     torch_now = torch_version or torch.__version__
     started = clock.monotonic()

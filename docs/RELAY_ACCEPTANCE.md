@@ -165,7 +165,7 @@ caught. Copy the run logs too if the team wants them in the repository:
 
 | The compare cell says | Meaning |
 | --- | --- |
-| `relay ... within` and `mixed ... within`, and "lets gate runs start" | The test passed for this commit. Gate runs may start on it, and on later commits that change nothing under `src/`, `pyproject.toml` or `uv.lock` |
+| `relay ... within` and `mixed ... within`, and "lets gate runs start" | The test passed for this commit. Gate runs may start on it, and on later commits that change nothing under `src/`, in `uv.lock`, or in the parts of `pyproject.toml` that decide what is installed and built |
 | `OUTSIDE` for either relay | The test failed. No gate run starts. The relay is fixed first (FR-RLY-18) |
 | `WARNING the same seed run twice differs by more than the five seeds do` | The comparison is not informative. Tell the team whatever the relay's result |
 | "does NOT let a gate run start" with reasons | A part is missing: a run on a CPU, no mixed relay, or the mixed relay on one GPU type |

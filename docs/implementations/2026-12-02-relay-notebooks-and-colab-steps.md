@@ -25,6 +25,7 @@ opened on Colab.
 | `docs/RELAY_ACCEPTANCE.md` | New. The written steps for the real test, its rehearsal, and how to read its result |
 | `registry/relay_acceptance/README.md` | New. Where acceptance records are committed, and what the gate-run guard asks of them |
 | `src/cassandra_enos/relay/resume.py` | Only the PyTorch release is compared; the build tag does not count |
+| `src/cassandra_enos/provenance.py` | `result_code_differs`: one definition of a code change, which reads `pyproject.toml` for what it installs and builds |
 | `src/cassandra_enos/eval/run_eval.py`, `eval/record.py` | A result record names the commit that evaluated. Evaluation refuses code that differs from the training code |
 | `src/cassandra_enos/relay/acceptance.py` | Runs evaluated on different GPU types are not compared. The record says when one seed run twice differs by more than five seeds do |
 | `src/cassandra_enos/cli.py` | `enos eval val-loss --allow-code-change`; `enos relay accept` prints the device and the noise warning |
@@ -178,9 +179,14 @@ Decided by the owner on 2 December 2026, each from a multiple-choice question:
 - Evaluation records its commit and refuses on a code change.
 - Two notebooks: one for a turn, one for the acceptance test.
 - Only the PyTorch release counts; the build tag does not.
+- Only the parts of `pyproject.toml` that decide what is installed and built
+  count as a code change: its dependencies, dependency groups, uv settings and
+  build system. This piece added a lint rule to that file; under the rule as
+  it was, the same edit after the acceptance test would have voided its
+  record.
 
-Added by the engineer and **waiting for the owner's yes**, because each is now
-a sentence in a requirement:
+Added by the engineer and accepted by the owner on 2 December 2026, after it
+was written. It is now a sentence in a requirement:
 
 - **FR-RLY-16: every run of the test is trained on one commit, and every loss
   is measured on one GPU type.** The first was already what the comparison
@@ -221,7 +227,7 @@ scripts/check.sh
 ```
 
 Result: lock check, formatter, linter, type checker and secret scan pass;
-571 tests passed and 1 skipped (the `torch.compile` test). 22 are new. The
+581 tests passed and 1 skipped (the `torch.compile` test). 32 are new. The
 tests took 119 seconds. On GitHub CI (Linux) the first commit of this piece
 passed.
 
@@ -283,12 +289,6 @@ Not verified:
 
 Known limits:
 
-- This piece changed `pyproject.toml`, to add a lint rule for notebooks. The
-  gate-run guard and the resume check treat any change to that file as a
-  change to the code that affects results. The same edit made after the
-  acceptance test would void its record, and made during a run would need the
-  code-change override. The owner chose the three paths; whether tool
-  settings in that file should count is a question for them.
 - If one of the six uninterrupted runs is interrupted in the real test, all
   eight runs are trained again under a new name. There is no cheaper way.
 

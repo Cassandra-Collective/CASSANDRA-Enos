@@ -6,13 +6,29 @@ project is always run from a clone and never from a published wheel.
 """
 
 import subprocess
+import tomllib
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 UNKNOWN_COMMIT = "unknown"
 # What can change a training result: the code, and what it is built on.
-RESULT_PATHS = ("src", "pyproject.toml", "uv.lock")
+# These two are compared whole between two commits.
+RESULT_PATHS = ("src", "uv.lock")
+PYPROJECT = "pyproject.toml"
+# The parts of pyproject.toml that decide what is installed and built. The
+# rest of the file sets up the linter, the type checker and the tests, which
+# cannot change a result.
+PYPROJECT_RESULT_KEYS: tuple[tuple[str, ...], ...] = (
+    ("project", "dependencies"),
+    ("project", "optional-dependencies"),
+    ("project", "requires-python"),
+    ("dependency-groups",),
+    ("tool", "uv"),
+    ("tool", "hatch"),
+    ("build-system",),
+)
 
 
 class ProvenanceError(RuntimeError):
@@ -124,3 +140,47 @@ def paths_differ(
             f"cannot compare commit {old[:12]} with {new[:12]}: {result.stderr.strip()}"
         )
     return result.returncode == 1
+
+
+def _pyproject_view(commit: str, root: Path) -> Any:
+    """What ``pyproject.toml`` at ``commit`` says about installing and building.
+
+    A file that is missing gives None. A file that is not valid TOML gives its
+    text, so it equals only the very same text.
+    """
+    result = subprocess.run(
+        ["git", "-C", str(root), "show", f"{commit}:{PYPROJECT}"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if result.returncode != 0:
+        return None
+    try:
+        data = tomllib.loads(result.stdout)
+    except tomllib.TOMLDecodeError:
+        return result.stdout
+    view: dict[str, Any] = {}
+    for keys in PYPROJECT_RESULT_KEYS:
+        value: Any = data
+        for key in keys:
+            value = value.get(key) if isinstance(value, dict) else None
+        if value is not None:
+            view[".".join(keys)] = value
+    return view
+
+
+def result_code_differs(old: str, new: str, root: Path | None = None) -> bool:
+    """Whether the code that affects results differs between two commits.
+
+    That is: anything under ``src/``, anything in ``uv.lock``, or the parts
+    of ``pyproject.toml`` that decide what is installed and built. A change
+    to a document, a test, a notebook, the benchmark log, or a linter
+    setting does not count.
+
+    Raises ``ProvenanceError`` if either commit is not in this checkout.
+    """
+    root = root or repo_root()
+    if paths_differ(old, new, RESULT_PATHS, root):
+        return True
+    return bool(_pyproject_view(old, root) != _pyproject_view(new, root))

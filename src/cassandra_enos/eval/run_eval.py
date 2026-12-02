@@ -18,7 +18,7 @@ from cassandra_enos.device import DeviceInfo
 from cassandra_enos.eval.passline import PassLine
 from cassandra_enos.eval.record import ResultRecord, build_result_record
 from cassandra_enos.metrics import ListSink
-from cassandra_enos.provenance import CodeState, ProvenanceError, paths_differ
+from cassandra_enos.provenance import CodeState, ProvenanceError, result_code_differs
 from cassandra_enos.relay.acceptance import VAL_LOSS, result_key
 from cassandra_enos.relay.accounting import run_usage
 from cassandra_enos.relay.checkpoint import load_checkpoint, results_prefix
@@ -57,8 +57,8 @@ def evaluate_val_loss(
     retention then keeps the checkpoint it was measured on (FR-RLY-04).
 
     The code that evaluates must be the code that trained: the same commit,
-    or one that differs in nothing under ``src/``, ``pyproject.toml`` or
-    ``uv.lock``. Other code is refused unless ``allow_code_change`` is set,
+    or one that does not differ in the code that affects results
+    (``provenance.result_code_differs``). Other code is refused unless ``allow_code_change`` is set,
     and the record then says so in what it did not test.
 
     Nothing but that one record is written. The model is built from the
@@ -98,7 +98,7 @@ def evaluate_val_loss(
     code_changed = False
     if trained_on != setup.code.commit:
         try:
-            code_changed = (code_differs or paths_differ)(trained_on, setup.code.commit)
+            code_changed = (code_differs or result_code_differs)(trained_on, setup.code.commit)
             why = "the code that affects results differs between them"
         except ProvenanceError as error:
             code_changed = True

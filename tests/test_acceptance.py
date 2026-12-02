@@ -11,7 +11,7 @@ from typing import Any
 import pytest
 
 from cassandra_enos.config import Config
-from cassandra_enos.provenance import CodeState, ProvenanceError, paths_differ
+from cassandra_enos.provenance import CodeState, ProvenanceError, result_code_differs
 from cassandra_enos.relay.acceptance import (
     ACCEPTANCE_DIR,
     AcceptanceError,
@@ -341,7 +341,7 @@ def guard(repo: Path, config: Config, **changes: Any) -> None:
         changes.pop("code", code),
         root=repo,
         code_differs=changes.pop(
-            "code_differs", lambda old, new: paths_differ(old, new, root=repo)
+            "code_differs", lambda old, new: result_code_differs(old, new, root=repo)
         ),
     )
 
@@ -392,6 +392,92 @@ def test_a_gate_run_starts_only_when_a_committed_record_covers_the_code(
             guard(scratch_repo, config)
         git(scratch_repo, "reset", "-q", "--hard", "HEAD~1")
     guard(scratch_repo, config)
+
+
+PYPROJECT = """\
+[project]
+name = "demo"
+description = "a demo"
+requires-python = ">=3.12,<3.13"
+dependencies = ["numpy>=2.0"]
+
+[dependency-groups]
+cpu = ["torch==2.10.0"]
+
+[tool.uv]
+default-groups = ["cpu"]
+
+[build-system]
+requires = ["hatchling>=1.27"]
+
+[tool.ruff]
+line-length = 100
+"""
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "differs"),
+    [
+        ("line-length = 100", "line-length = 120", False),
+        ('description = "a demo"', 'description = "another description"', False),
+        ("[tool.ruff]", "[tool.mypy]\nstrict = true\n\n[tool.ruff]", False),
+        ('cpu = ["torch==2.10.0"]', 'cpu = ["torch==2.11.0"]', True),
+        ('dependencies = ["numpy>=2.0"]', 'dependencies = ["numpy>=2.0", "scipy"]', True),
+        ('requires-python = ">=3.12,<3.13"', 'requires-python = ">=3.13"', True),
+        ('default-groups = ["cpu"]', "default-groups = []", True),
+        ('requires = ["hatchling>=1.27"]', 'requires = ["setuptools"]', True),
+        ("[tool.ruff]", "this is no longer TOML [", True),
+    ],
+    ids=[
+        "a-lint-setting",
+        "the-description",
+        "a-new-tool-section",
+        "the-pytorch-pin",
+        "a-dependency",
+        "the-python-range",
+        "a-uv-setting",
+        "the-build-system",
+        "a-file-that-cannot-be-read",
+    ],
+)
+def test_only_the_parts_of_pyproject_that_install_or_build_count_as_a_code_change(
+    scratch_repo: Path, old: str, new: str, differs: bool
+) -> None:
+    """A lint rule added after the acceptance test must not void its record."""
+    assert old in PYPROJECT
+    (scratch_repo / "pyproject.toml").write_text(PYPROJECT, newline="\n")
+    git(scratch_repo, "add", ".")
+    git(scratch_repo, "commit", "-q", "-m", "the project file")
+    before = git(scratch_repo, "rev-parse", "HEAD")
+
+    (scratch_repo / "pyproject.toml").write_text(PYPROJECT.replace(old, new), newline="\n")
+    git(scratch_repo, "commit", "-q", "-am", "change the project file")
+    after = git(scratch_repo, "rev-parse", "HEAD")
+
+    assert result_code_differs(before, after, root=scratch_repo) is differs
+    assert result_code_differs(after, before, root=scratch_repo) is differs
+    assert not result_code_differs(after, after, root=scratch_repo)
+
+
+def test_the_code_and_the_lock_file_are_compared_whole(scratch_repo: Path) -> None:
+    def commit(path: str, text: str) -> str:
+        target = scratch_repo / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(text, newline="\n")
+        git(scratch_repo, "add", ".")
+        git(scratch_repo, "commit", "-q", "-m", f"change {path}")
+        return git(scratch_repo, "rev-parse", "HEAD")
+
+    base = commit("src/trainer.py", "step = 1\n")
+    for path in ("docs/SRS.md", "tests/test_x.py", "notebooks/a.ipynb", "registry/log.jsonl"):
+        assert not result_code_differs(base, commit(path, "x\n"), root=scratch_repo), path
+    for path in ("src/trainer.py", "src/new_module.py", "uv.lock"):
+        assert result_code_differs(base, commit(path, "changed\n"), root=scratch_repo), path
+    # A project file that appears where there was none is a change.
+    assert result_code_differs(base, commit("pyproject.toml", PYPROJECT), root=scratch_repo)
+
+    with pytest.raises(ProvenanceError, match="cannot compare"):
+        result_code_differs(base, "e" * 40, root=scratch_repo)
 
 
 def test_nothing_overrides_the_guard(tiny_config: Config, scratch_repo: Path) -> None:
