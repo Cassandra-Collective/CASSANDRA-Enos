@@ -15,6 +15,7 @@ from cassandra_enos.eval.passline import PassLine
 from cassandra_enos.eval.record import ResultRecord
 from cassandra_enos.eval.run_eval import EvalError, evaluate_val_loss
 from cassandra_enos.metrics import ListSink
+from cassandra_enos.relay import turn as turn_module
 from cassandra_enos.relay.acceptance import result_key
 from cassandra_enos.relay.baton import SegmentStart, claim, read_baton, takeover
 from cassandra_enos.relay.checkpoint import checkpoint_key, read_latest, results_prefix
@@ -187,9 +188,16 @@ def test_a_read_only_view_can_write_nothing_but_result_records(
 
 
 def test_a_gate_result_keeps_its_checkpoint_and_a_plain_check_does_not(
-    storage: LocalFolderStorage, tmp_path: Path, quick: Config
+    storage: LocalFolderStorage,
+    tmp_path: Path,
+    quick: Config,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """FR-RLY-04: only a record with a pass line protects a checkpoint."""
+    # The gate-run guard has its own tests. Here it is set aside, so the tiny
+    # model can stand in for a gate run.
+    monkeypatch.setattr(turn_module, "require_acceptance_for_gate", lambda *a, **k: None)
+    quick = quick.with_overrides({"meta.gate": "G1"})
     turn(storage, tmp_path, quick)
     line = PassLine(gate="G1", metric="val_loss", threshold=10.0, direction="<=")
     gate = evaluate(storage, tmp_path, quick, pass_line=line, pass_line_commit="a" * 40)
@@ -213,6 +221,23 @@ def test_a_gate_result_keeps_its_checkpoint_and_a_plain_check_does_not(
     too_strict = PassLine(gate="G1", metric="val_loss", threshold=0.001, direction="<=")
     failed = evaluate(storage, tmp_path, quick, pass_line=too_strict, pass_line_commit="a" * 40)
     assert failed.passed is False
+
+
+def test_a_pass_line_judges_only_a_run_that_was_started_for_its_gate(
+    storage: LocalFolderStorage, tmp_path: Path, quick: Config
+) -> None:
+    """A gate result comes only from a run that had to pass the gate-run guard."""
+    turn(storage, tmp_path, quick)
+    line = PassLine(gate="G1", metric="val_loss", threshold=10.0, direction="<=")
+    with pytest.raises(EvalError, match=r"for gate G1.*started for gate \(none\)"):
+        evaluate(storage, tmp_path, quick, pass_line=line, pass_line_commit="a" * 40)
+    assert not storage.list_keys(results_prefix(RUN))
+
+    # Renaming the gate in the config given to evaluation does not help: the
+    # run remembers what it was started for.
+    renamed = quick.with_overrides({"meta.gate": "G1"})
+    with pytest.raises(EvalError, match=r"started for gate \(none\)"):
+        evaluate(storage, tmp_path, renamed, pass_line=line, pass_line_commit="a" * 40)
 
 
 def test_a_result_says_when_its_checkpoint_or_its_hours_are_not_what_they_seem(

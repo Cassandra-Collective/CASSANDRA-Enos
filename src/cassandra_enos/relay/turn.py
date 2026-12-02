@@ -165,6 +165,11 @@ def read_run_info(storage: Storage, run: str) -> JsonDict | None:
         return None
 
 
+def run_gate(info: JsonDict) -> str:
+    """The gate a run was started for. Empty for none."""
+    return str(info["config"]["meta"]["gate"])
+
+
 def _write_run_info(
     storage: Storage, run: str, setup: RunSetup, torch_version: str, now: float
 ) -> None:
@@ -205,6 +210,25 @@ def _newest_manifest(storage: Storage, run: str) -> tuple[JsonDict | None, int |
         return None, newest.step
 
 
+def _with_retries[T](action: Callable[[], T], *, relay: RelayConfig, clock: Clock, say: Say) -> T:
+    """Run ``action``, trying again while the store fails, for a limited time.
+
+    Only a ``StorageError`` is retried: the store did not do what was asked.
+    A session that finds it was taken over is told at once.
+    """
+    deadline = clock.monotonic() + relay.save_retry_minutes * 60.0
+    wait = _FIRST_RETRY_WAIT_SECONDS
+    while True:
+        try:
+            return action()
+        except StorageError as error:
+            if clock.monotonic() + wait > deadline:
+                raise
+            say(f"the store failed ({error}); trying again in {wait:.0f} seconds")
+            clock.sleep(wait)
+            wait = min(wait * 2, _LONGEST_RETRY_WAIT_SECONDS)
+
+
 class _Saver:
     """The checkpoint hook of one segment, and what it has learned so far."""
 
@@ -243,50 +267,53 @@ class _Saver:
         return self._stop_requested is not None and self._stop_requested()
 
     def _with_retries[T](self, action: Callable[[], T]) -> T:
-        """Run ``action``, trying again while the store fails, for a limited time."""
-        deadline = self._clock.monotonic() + self._relay.save_retry_minutes * 60.0
-        wait = _FIRST_RETRY_WAIT_SECONDS
-        while True:
-            try:
-                return action()
-            except StorageError as error:
-                if self._clock.monotonic() + wait > deadline:
-                    raise
-                self._say(f"the store failed ({error}); trying again in {wait:.0f} seconds")
-                self._clock.sleep(wait)
-                wait = min(wait * 2, _LONGEST_RETRY_WAIT_SECONDS)
+        return _with_retries(action, relay=self._relay, clock=self._clock, say=self._say)
 
     def save(self, trainer: Trainer) -> None:
         """Publish the trainer's state as a checkpoint, then send the heartbeat.
 
         Raises ``BatonLostError`` or ``PublishConflictError`` if the session
-        was taken over. A store that fails is not raised: it is counted, and
-        the segment goes on or stops by ``should_stop``.
+        was taken over. A store that fails is not raised: every step here is
+        retried, and a failure that outlasts the retries is counted. The
+        segment then goes on or stops by ``should_stop``.
         """
-        # A session that was taken over must not publish. This is checked
-        # first, and the epoch in LATEST guards the publish itself.
-        require_holder(self._storage, self._holding, clock=self._clock)
         step = trainer.step
         self.attempted_step = step
-        snapshot = trainer.snapshot()
         try:
-            result = self._with_retries(lambda: self._publish(snapshot))
+            # A session that was taken over must not publish. This is checked
+            # first, and the epoch in LATEST guards the publish itself.
             self._with_retries(
-                lambda: heartbeat(self._storage, self._holding, step=step, clock=self._clock)
+                lambda: require_holder(self._storage, self._holding, clock=self._clock)
             )
+            snapshot = trainer.snapshot()
+            result = self._with_retries(lambda: self._publish(snapshot))
         except StorageError as error:
-            self._failed_in_a_row += 1
-            self.failures.append(f"step {step}: {error}")
+            self._failed(f"step {step}: {error}")
             self._say(f"the checkpoint at step {step} could not be stored: {error}")
             return
-        self._failed_in_a_row = 0
+        # The checkpoint is in the store, whatever happens to the heartbeat.
         self.published_step = step
         # A checkpoint found damaged on resume has left LATEST with this save.
         self._drop = ()
         if result.retention_error is not None:
             self._say(f"old checkpoints were not deleted: {result.retention_error}")
         self._say(f"checkpoint at step {step} is in the store")
+        try:
+            self._with_retries(
+                lambda: heartbeat(self._storage, self._holding, step=step, clock=self._clock)
+            )
+        except StorageError as error:
+            # The others cannot see that this session is alive. That counts
+            # against it like a failed save, though nothing was lost.
+            self._failed(f"heartbeat after step {step}: {error}")
+            self._say(f"the heartbeat after step {step} could not be sent: {error}")
+            return
+        self._failed_in_a_row = 0
         self._upload_metrics()
+
+    def _failed(self, what: str) -> None:
+        self._failed_in_a_row += 1
+        self.failures.append(what)
 
     def _publish(self, snapshot: Snapshot) -> PublishResult:
         return publish_checkpoint(
@@ -381,6 +408,9 @@ def run_turn(
     )
     torch_now = torch_version or torch.__version__
     started = clock.monotonic()
+    # Two runs in one runtime must never share a file, such as the metrics
+    # of two first segments.
+    scratch = scratch / run
 
     # 1. Everything that can refuse without touching the store.
     setup = prepare_run(
@@ -392,21 +422,34 @@ def run_turn(
         allow_dirty=request.allow_dirty,
         allow_memory_overrun=request.allow_memory_overrun,
     )
+    if setup.device.kind == "cuda" and request.burn_rate <= 0:
+        raise TurnError(
+            "a segment on a GPU needs its burn rate: the compute units per hour Colab shows "
+            "for this runtime. Only a CPU segment may give 0."
+        )
     identity = RunIdentity(
         config_hash=config.canonical_hash(),
         seed=request.seed,
         total_steps=config.train.total_steps,
     )
+    info = read_run_info(storage, run)
     if read_baton(storage, run) is None:
         # The run's first segment is where a gate run starts (FR-RLY-18).
         require_acceptance_for_gate(config, setup.code, root=repository, code_differs=differs)
+    elif info is not None and run_gate(info) != config.meta.gate:
+        # The gate is not in the config hash. Without this, a run could start
+        # with no gate, pass no guard, and be given a gate afterwards.
+        raise ResumeRefusedError(
+            f"run {run!r} was started for gate {run_gate(info) or '(none)'}, and this "
+            f"session's config names gate {config.meta.gate or '(none)'}. A run keeps the "
+            "gate it started with. Refusing to train."
+        )
 
     overrides: list[str] = []
     if setup.dirty_override:
         overrides.append("uncommitted_code")
     if setup.memory_override:
         overrides.append("memory")
-    info = read_run_info(storage, run)
     overrides += check_torch_version(
         None if info is None else str(info.get("torch_version")),
         torch_now,
@@ -486,7 +529,12 @@ def run_turn(
             trainer.restore(loaded.snapshot)
             say(f"resumed from the checkpoint at step {loaded.ref.step}")
         # Training starts only for the session that holds the baton (FR-RLY-05).
-        require_holder(storage, holding, clock=clock)
+        _with_retries(
+            lambda: require_holder(storage, holding, clock=clock),
+            relay=config.relay,
+            clock=clock,
+            say=say,
+        )
     except BatonLostError:
         raise
     except (ResumeRefusedError, CheckpointError, StateError):

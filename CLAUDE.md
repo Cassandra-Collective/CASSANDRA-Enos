@@ -127,6 +127,8 @@ The job is to make them runnable and to say exactly how to run them.
 | After a non-finite loss (FR-TRN-08) | The next turn is refused until the run has a newer checkpoint, unless `--resume-after-non-finite` is given, which is recorded |
 | An error while training | The baton is released with the reason `error`, and the error is raised again |
 | Acceptance record (FR-RLY-16 to 18) | `enos relay accept` writes it under `registry/relay_acceptance/` for a member to commit. The gate-run guard needs both relays within the range, every run on a GPU, and no change under `src/`, `pyproject.toml` or `uv.lock` since |
+| A run's gate | Recorded by its first segment. A later segment that names another gate is refused, and a gate's pass line judges only a run started for that gate, so `--set meta.gate=` cannot sidestep the gate-run guard |
+| Burn rate on a GPU | Must be greater than zero. Zero is for a CPU only |
 | Which records protect a checkpoint (FR-RLY-04) | Only a result record that carries a pass line |
 | Local-folder backend | Two modes: one with an atomic conditional write, one without, as a shared mounted Drive behaves, so the read-back claim of FR-RLY-06 is tested |
 | Relay test in CI | A four-segment relay on a CPU in fp32 must be bit-identical to an uninterrupted run, and the five-seed comparison of the real test also runs, with the tiny model |

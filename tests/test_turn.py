@@ -14,6 +14,7 @@ import pytest
 from cassandra_enos.accounts import AccountLabelError
 from cassandra_enos.clock import FakeClock
 from cassandra_enos.config import Config
+from cassandra_enos.device import DeviceInfo
 from cassandra_enos.metrics import ListSink
 from cassandra_enos.provenance import CodeState, ProvenanceError
 from cassandra_enos.relay.acceptance import (
@@ -170,6 +171,11 @@ class Faulty(LocalFolderStorage):
             raise StorageError("the store did not answer")
         return super().conditional_put(key, data, expected_version=expected_version)
 
+    def get_versioned(self, key: str) -> Any:
+        if self.fails("get_versioned", key):
+            raise StorageError("the store did not answer")
+        return super().get_versioned(key)
+
 
 def checkpoint_upload(operation: str, key: str) -> bool:
     return operation == "put_file" and "/checkpoints/" in key
@@ -238,36 +244,50 @@ def test_four_members_take_turns_until_the_run_is_complete(
         turn(storage, account="member-a")
 
 
+class WatchesTheBaton(LocalFolderStorage):
+    """A store that notes every heartbeat written to the baton."""
+
+    def __init__(self, root: Path) -> None:
+        super().__init__(root)
+        self.heartbeats: list[tuple[int, float]] = []
+
+    def conditional_put(self, key: str, data: bytes, *, expected_version: str | None) -> str:
+        if key.endswith("/baton.json"):
+            segment = json.loads(data)["segment"]
+            if segment is not None and segment["last_checkpoint_step"] is not None:
+                beat = (segment["last_checkpoint_step"], segment["heartbeat_at"])
+                if beat not in self.heartbeats:
+                    self.heartbeats.append(beat)
+        return super().conditional_put(key, data, expected_version=expected_version)
+
+
 def test_a_checkpoint_is_written_at_the_interval_and_at_the_end(
-    storage: LocalFolderStorage, turn: Turn, quick: Config, said: list[str]
+    tmp_path: Path, turn: Turn, quick: Config, said: list[str]
 ) -> None:
     """FR-RLY-02, with a clock that moves a second every time it is read."""
     frequent = quick.with_overrides({"relay.checkpoint_interval_minutes": 0.25})
     ticking = TickingClock(1.0)
-    heartbeats: list[tuple[int | None, float]] = []
+    published: dict[int, float] = {}
 
-    def watch_the_baton(text: str) -> None:
+    def note_the_time(text: str) -> None:
         said.append(text)
         if "is in the store" in text:
-            baton = the_baton(storage)
-            heartbeats.append((baton.last_checkpoint_step, ticking.now() - baton.heartbeat_at))
+            published[int(text.split()[3])] = ticking.now()
 
-    result = turn(storage, config=frequent, max_steps=None, clock=ticking, say=watch_the_baton)
+    watched = WatchesTheBaton(tmp_path / "store")
+    result = turn(watched, config=frequent, max_steps=None, clock=ticking, say=note_the_time)
 
     assert result.complete
     assert result.report.checkpoints >= 3, "several during the segment, and one at its end"
     saved = [text for text in said if "is in the store" in text]
     assert len(saved) == result.report.checkpoints
     assert saved[-1] == "checkpoint at step 24 is in the store"
-    # A heartbeat went with each of them (FR-RLY-07): the baton names the step
-    # just published, and its heartbeat is seconds old, not a checkpoint interval.
-    steps = [step for step, _ in heartbeats if step is not None]
-    assert len(steps) == len(heartbeats)
-    assert steps == sorted(set(steps))
-    assert steps[-1] == 24
-    assert [f"checkpoint at step {step} is in the store" for step in steps] == saved
-    assert all(age < 15 for _, age in heartbeats)
-    assert read_run_log(storage, RUN)[0].end_step == 24
+    # A heartbeat went with each of them (FR-RLY-07): the baton was told the
+    # step just published, seconds after it was published.
+    assert [step for step, _ in watched.heartbeats] == list(published)
+    assert list(published)[-1] == 24
+    assert all(0 <= at - published[step] < 15 for step, at in watched.heartbeats)
+    assert read_run_log(watched, RUN)[0].end_step == 24
 
 
 # Who may train (FR-RLY-05, FR-RLY-08)
@@ -551,6 +571,21 @@ def test_a_gate_run_does_not_start_without_the_acceptance_record(
     assert turn(storage, config=gate_run, repository=scratch_repo, account="member-b").record
 
 
+def test_a_run_keeps_the_gate_it_started_with(
+    storage: LocalFolderStorage, turn: Turn, quick: Config, scratch_repo: Path
+) -> None:
+    """The gate is not in the config hash, so the guard cannot be sidestepped by
+    starting a run without a gate and naming one afterwards."""
+    turn(storage, repository=scratch_repo)
+    before = snapshot_of(storage)
+
+    gate_run = quick.with_overrides({"meta.gate": "G1"})
+    assert gate_run.canonical_hash() == quick.canonical_hash()
+    with pytest.raises(ResumeRefusedError, match=r"started for gate \(none\).*names gate G1"):
+        turn(storage, config=gate_run, repository=scratch_repo, account="member-b")
+    assert snapshot_of(storage) == before
+
+
 def accepted(run: str, seed: int, loss: float, **changes: Any) -> RunResult:
     fields: dict[str, Any] = {
         "run": run,
@@ -702,6 +737,138 @@ def test_one_failed_save_does_not_stop_training(tmp_path: Path, turn: Turn, quic
     assert len(result.failed_saves) == 1
     assert result.complete, "training went on and the later saves went through"
     assert result.record.stop_reason == "completed"
+
+
+def test_a_store_that_cannot_be_read_at_a_save_is_a_failed_save_not_an_error(
+    tmp_path: Path, turn: Turn, quick: Config, said: list[str]
+) -> None:
+    """The hook reads the baton before it publishes. That read can fail too."""
+    storage = Faulty(tmp_path / "store")
+    training = False
+    refused = 0
+
+    def baton_unreadable_once_while_training(operation: str, key: str) -> bool:
+        nonlocal refused
+        if training and operation == "get_versioned" and key.endswith("/baton.json"):
+            refused += 1
+            return refused == 1
+        return False
+
+    def training_has_started() -> bool:
+        # Asked before every step. It never asks the segment to stop.
+        nonlocal training
+        training = True
+        return False
+
+    storage.fails = baton_unreadable_once_while_training
+    frequent = quick.with_overrides(
+        {"relay.checkpoint_interval_minutes": 0.1, "relay.save_retry_minutes": 0.0}
+    )
+    result = turn(
+        storage,
+        config=frequent,
+        max_steps=None,
+        clock=TickingClock(1.0),
+        stop_requested=training_has_started,
+    )
+
+    assert len(result.failed_saves) == 1
+    assert result.complete, "training went on, and the run was finished and released"
+    assert result.record.stop_reason == "completed"
+
+
+def test_a_read_that_fails_before_training_is_tried_again(
+    tmp_path: Path, turn: Turn, said: list[str]
+) -> None:
+    """The last look at the baton before training starts."""
+    storage = Faulty(tmp_path / "store")
+    claimed = False
+    refused = 0
+
+    def baton_unreadable_twice_after_the_claim(operation: str, key: str) -> bool:
+        nonlocal refused
+        if claimed and operation == "get_versioned" and key.endswith("/baton.json"):
+            refused += 1
+            return refused <= 2
+        return False
+
+    def note(text: str) -> None:
+        nonlocal claimed
+        said.append(text)
+        claimed = claimed or "holds the baton" in text
+
+    storage.fails = baton_unreadable_twice_after_the_claim
+    result = turn(storage, say=note)
+
+    assert refused >= 3
+    assert sum("trying again" in text for text in said) == 2
+    assert result.record.stop_reason == "step_budget"
+    assert result.failed_saves == ()
+
+
+def test_a_heartbeat_that_fails_does_not_unsay_a_stored_checkpoint(
+    tmp_path: Path, turn: Turn, quick: Config, said: list[str]
+) -> None:
+    storage = Faulty(tmp_path / "store")
+    armed = False
+    refused = 0
+
+    def first_heartbeat_fails(operation: str, key: str) -> bool:
+        nonlocal refused
+        if armed and operation == "conditional_put" and key.endswith("/baton.json"):
+            refused += 1
+            return refused == 1
+        return False
+
+    def note(text: str) -> None:
+        nonlocal armed
+        said.append(text)
+        armed = armed or "is in the store" in text
+
+    storage.fails = first_heartbeat_fails
+    no_retries = quick.with_overrides({"relay.save_retry_minutes": 0.0})
+    result = turn(storage, config=no_retries, max_steps=None, say=note)
+
+    assert result.failed_saves == ("heartbeat after step 24: the store did not answer",)
+    assert any("heartbeat after step 24 could not be sent" in text for text in said)
+    # The checkpoint was stored, so the segment and the run ended where they did.
+    assert result.record.stop_reason == "completed"
+    assert (result.record.end_step, result.complete) == (24, True)
+
+
+def test_two_runs_in_one_runtime_do_not_share_scratch_files(
+    storage: LocalFolderStorage, turn: Turn
+) -> None:
+    """Both are at epoch 1, as the uninterrupted runs of the acceptance test are."""
+    turn(storage, run="first-run", max_steps=None)
+    turn(storage, run="second-run", max_steps=None)
+
+    metrics = {
+        run: storage.get(f"runs/{run}/metrics/segment-e0001.jsonl").decode().splitlines()
+        for run in ("first-run", "second-run")
+    }
+    assert len(metrics["first-run"]) == len(metrics["second-run"]) > 0
+    assert metrics["first-run"] == metrics["second-run"], "same seed, same steps, same lines"
+    steps = [json.loads(line)["step"] for line in metrics["second-run"]]
+    assert steps == sorted(steps), "no line of the first run is mixed into the second"
+
+
+def test_a_segment_on_a_gpu_must_state_its_burn_rate(
+    storage: LocalFolderStorage, turn: Turn
+) -> None:
+    """Described, not real: the refusal comes before anything touches the device."""
+    l4 = DeviceInfo(
+        kind="cuda",
+        name="NVIDIA L4",
+        gpu_type="L4",
+        total_memory_bytes=24 * 10**9,
+        supported_precisions=("bf16", "fp16", "fp32"),
+    )
+    with pytest.raises(TurnError, match="needs its burn rate"):
+        turn(storage, device=l4, burn_rate=0.0)
+    assert storage.list_keys("") == []
+    # On a CPU a burn rate of zero is what a member gives.
+    assert turn(storage, burn_rate=0.0).record.compute_units == 0.0
 
 
 # Training that fails

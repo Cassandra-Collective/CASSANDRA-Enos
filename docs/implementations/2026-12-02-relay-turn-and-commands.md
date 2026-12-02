@@ -32,10 +32,10 @@ accident, and the run log must say what happened.
 | `src/cassandra_enos/eval/record.py` | A result record says on which device and in which precision it was evaluated |
 | `src/cassandra_enos/config.py` | `relay.final_save_minutes = 15`, `relay.save_retry_minutes = 5`, not hashed |
 | `src/cassandra_enos/cli.py` | `enos train`, `enos relay status / release / takeover / usage / accept`, `enos eval val-loss` |
-| `tests/test_turn.py` | New. 30 tests of the turn |
+| `tests/test_turn.py` | New. 36 tests of the turn |
 | `tests/test_acceptance.py` | New. 25 tests of the resume checks, the arithmetic and the guard |
 | `tests/test_relay_acceptance.py` | New. The acceptance test on a CPU, 7 tests on one set of seven runs |
-| `tests/test_eval_run.py` | New. 6 tests of evaluation and the read-only view |
+| `tests/test_eval_run.py` | New. 7 tests of evaluation and the read-only view |
 | `tests/test_cli.py`, `test_checkpoint.py`, `test_config.py` | The new commands; the pass-line rule; the two new config fields |
 | `docs/SRS.md`, `docs/TRACEABILITY.md`, `CLAUDE.md`, `README.md` | Requirements as decided, status of each, the decisions, how to take a turn |
 
@@ -80,16 +80,34 @@ After the claim every way out ends in a release, except one:
 | The loss is not finite | Releases | `non_finite_loss` |
 | The release itself fails | Says the baton is still held and how to free it, raises | None yet |
 
-**A save that fails.** A store error during publish or heartbeat is retried
-with waits of 5, 10, 20, 40 and then 60 seconds, for `save_retry_minutes`. If
-it still fails the hook returns without raising: training goes on and the
-next interval tries again. Two failures in a row make the segment stop
-itself. The trainer treats a step as saved once the hook returns, so after
+**A save that fails.** A store error at any step of the hook, the look at
+the baton included, is retried with waits of 5, 10, 20, 40 and then 60
+seconds, for `save_retry_minutes`. If it still fails the hook returns without
+raising: training goes on and the next interval tries again. Two failures in
+a row make the segment stop itself. A heartbeat that fails after its
+checkpoint was stored counts as one of those failures, because the others
+cannot see that the session is alive, but the checkpoint stays published and
+the segment's stop reason is unchanged. The last look at the baton before
+training starts is retried in the same way. The trainer treats a step as saved once the hook returns, so after
 training the turn compares the trainer's step with the last step it really
 published, and gives the last state one more attempt if it never had one. If
 that state is not in the store the stop reason becomes `publish_failed`.
 Release then ends the segment at the last stored checkpoint, and does not
 close the run even if the trainer reached the last step.
+
+**Scratch files** are kept under `scratch/<run>/`, so two runs in one
+runtime never share a file. The acceptance procedure runs six uninterrupted
+runs in one runtime, all at epoch 1, and each uploads its own metrics.
+
+**A run keeps its gate.** The gate a config names is not in the config hash,
+and `--set` can change it. The run's first segment records it in
+`config.json`. A later segment whose config names another gate is refused
+before the claim. Evaluation with a pass line is refused unless the run was
+started for that pass line's gate. Together these mean a gate result can only
+come from a run whose first segment passed the gate-run guard.
+
+**The burn rate on a GPU** must be greater than zero. Zero is accepted only
+on a CPU.
 
 **The time budget** (FR-RLY-14). Training time is `hours` × 3600, minus
 `final_save_minutes` × 60, minus the seconds already spent since the turn
@@ -208,6 +226,17 @@ Decided by the owner on 2 December 2026, each from a multiple-choice question:
   guard has no override; evaluation covers validation loss only; five seeds
   and the range; a relay that is bit-identical in CI.
 
+Added by the engineer and **waiting for the owner's yes**:
+
+- **FR-RLY-18: a run keeps the gate it was started for, and a gate's pass
+  line judges only a run started for that gate.** The owner chose a guard
+  with no override. Without these two rules, `--set meta.gate=` on a run's
+  first segment would have been one.
+- **FR-TRN-08: the guard after a non-finite loss holds until the run has a
+  newer checkpoint.** The option the owner picked said "if the run's last
+  run-log line ended on a non-finite loss". An empty line written afterwards
+  would then have lifted the guard.
+
 Decided by the engineer within those answers:
 
 - **The PyTorch version is compared with the run's start**, kept in
@@ -215,8 +244,11 @@ Decided by the engineer within those answers:
   comparing with the newest checkpoint would have drifted after one override.
 - **The non-finite guard is keyed on progress, not on the last line.** An
   empty line written afterwards, such as a refusal, would otherwise lift it.
-- **A heartbeat that fails counts as a failed save.** The checkpoint is
-  stored, but a session that cannot reach the baton cannot show it is alive.
+- **A heartbeat that fails counts toward stopping, and does not unsay the
+  checkpoint.** The checkpoint is stored, so the segment ends there; but a
+  session that cannot reach the baton cannot show it is alive.
+- **A zero burn rate is refused on a GPU.** The owner chose a required burn
+  rate so that accounting has no gap; zero on a GPU would be that gap.
 - **The retry waits are 5 to 60 seconds, for 5 minutes (proposed).** The
   window is a config value; the waits are not.
 - **`enos relay release` and `enos relay takeover` are one function.** They
@@ -239,8 +271,9 @@ scripts/check.sh
 ```
 
 Result: lock check, formatter, linter, type checker and secret scan pass;
-542 tests passed and 1 skipped (the `torch.compile` test). 79 are new. The
-tests took 110 seconds.
+549 tests passed and 1 skipped (the `torch.compile` test). 86 are new. The
+tests took 107 seconds here. On GitHub CI (Linux) the suite of the first
+commit of this piece took 82 seconds, against a limit of ten minutes.
 
 **The acceptance test on a CPU** (`tests/test_relay_acceptance.py`): seven
 runs of 120 steps through `run_turn`. Seeds 0 to 4 uninterrupted, seed 0
@@ -270,13 +303,18 @@ after where "nothing changed" is claimed:
 - Fallback through the turn: the line is flagged, the damaged checkpoint
   leaves LATEST and the store, and the good one behind it is kept.
 - A save that fails twice then works; a last save that never works; two
-  failures in a row; one failure in the middle.
+  failures in a row; one failure in the middle; the baton unreadable at a
+  save, and before training; a heartbeat that fails after its checkpoint was
+  stored.
+- Two runs in one runtime keep their metrics apart; a GPU segment without a
+  burn rate is refused.
 - An error while training; a non-finite loss and the guard after it; the
   time budget; a release that fails.
 - A gate run refused without a record, allowed with one, and not asked again
-  for its later segments.
+  for its later segments. A run that started without a gate cannot be given
+  one, and a pass line judges only a run started for its gate.
 
-**Deliberate faults.** Twenty were put into the code one at a time, among
+**Deliberate faults.** Twenty-eight were put into the code one at a time, among
 them: the hook does not check the baton, no heartbeat, no check before the
 claim, the gate guard not called, a failed last save reported as completed, a
 damaged checkpoint not dropped, nothing kept back for the last save, an error
@@ -290,7 +328,8 @@ refused because the run was complete.
 
 Not verified:
 
-- **Linux**, until CI has run on the pull request.
+- **Linux, for the last commit of this piece**, until CI has run on it. The
+  first commit of the piece passed on Linux.
 - **FR-RLY-16 and FR-RLY-17 themselves.** They are analyses of runs on Colab
   GPUs. The CPU test shows the procedure works and the relay is exact where
   exactness is possible. It says nothing about a GPU, bf16 or fp16, and no
@@ -311,6 +350,14 @@ Not verified:
 - **Anything on a T4, an L4 or an A100, or on Colab.**
 
 Known limits:
+
+- A result record names the commit its checkpoint was trained on. The commit
+  of the code that evaluated it is neither recorded nor compared.
+- The acceptance comparison requires one evaluation precision across the
+  runs. It does not require one GPU type for the evaluations; the written
+  steps of piece 4 must.
+- A segment that trains no step still writes and uploads a full checkpoint at
+  the step it resumed from, under its own epoch.
 
 - A turn whose release fails leaves the baton held and says so. If the cause
   is a LATEST or run log that cannot be read, `enos relay release` fails the

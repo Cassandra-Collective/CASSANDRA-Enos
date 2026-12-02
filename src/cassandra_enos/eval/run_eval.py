@@ -22,6 +22,7 @@ from cassandra_enos.relay.acceptance import VAL_LOSS, result_key
 from cassandra_enos.relay.accounting import run_usage
 from cassandra_enos.relay.checkpoint import load_checkpoint, results_prefix
 from cassandra_enos.relay.storage import ReadOnlyStorage, Storage
+from cassandra_enos.relay.turn import read_run_info, run_gate
 from cassandra_enos.run import prepare_run
 from cassandra_enos.trainer import Trainer
 
@@ -57,7 +58,17 @@ def evaluate_val_loss(
     """
     clock = clock or SystemClock()
     view = ReadOnlyStorage(storage, writable_prefix=results_prefix(run))
-    loaded = load_checkpoint(view, run, scratch=scratch)
+    if pass_line is not None:
+        # A gate's pass line judges only a run that was started for that gate,
+        # which is a run that had to pass the gate-run guard (FR-RLY-18).
+        info = read_run_info(view, run)
+        started_for = "" if info is None else run_gate(info)
+        if started_for != pass_line.gate:
+            raise EvalError(
+                f"the pass line is for gate {pass_line.gate}, and run {run!r} was started for "
+                f"gate {started_for or '(none)'}. A gate result comes only from that gate's run."
+            )
+    loaded = load_checkpoint(view, run, scratch=scratch / run)
     if loaded is None:
         raise EvalError(f"run {run!r} has no checkpoint to evaluate")
     state = loaded.snapshot.state
