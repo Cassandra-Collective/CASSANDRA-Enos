@@ -31,7 +31,7 @@ Three failures it must rule out:
 | `src/cassandra_enos/state.py` | `tensors_to_file` and `file_to_tensors`: safetensors to and from a file |
 | `src/cassandra_enos/config.py` | A `[relay]` section with `retain_checkpoints = 2`, not hashed |
 | `tests/test_storage.py` | New. 54 tests of the interface and the backend |
-| `tests/test_checkpoint.py` | New. 38 tests of checkpoints in the store |
+| `tests/test_checkpoint.py` | New. 39 tests of checkpoints in the store |
 | `tests/test_config.py` | `relay.retain_checkpoints` joins the agreed list of unhashed fields |
 | `docs/SRS.md` | Store layout, the storage operations, the LATEST record, FR-RLY-04 and FR-RLY-10 |
 | `docs/TRACEABILITY.md` | Rows for FR-RLY-01, 03, 04, 06, 10, 13 and NFR-09 |
@@ -116,7 +116,9 @@ piece 3 can run the resume checks before it fetches gigabytes of weights.
 **`publish_checkpoint(storage, run, snapshot, *, epoch, scratch, now, retain=2, drop=())`**
 
 1. Read LATEST. If it carries a higher epoch than this session's, raise
-   `PublishConflictError` before anything is uploaded.
+   `PublishConflictError` before anything is uploaded. If it already lists
+   this step and epoch, return that checkpoint and write nothing: one session
+   holds an epoch and cannot be at one step in two states.
 2. Write the three files to local scratch. The safetensors library writes
    tensors from their own memory. Hash each file by reading it back in chunks.
 3. `put_file` each one. The backend verifies what it stored against that hash.
@@ -203,8 +205,9 @@ Decided by the owner on 2 December 2026, each from a multiple-choice question:
 - **The safetensors library writes the files**, over a hand-written writer
   that streams tensor by tensor. Measured on the laptop with safetensors
   0.8.0: `save_file` used 1 MiB of extra memory for 256 MiB of tensors, so it
-  holds no serialised copy. The copy that remains is the trainer's snapshot.
-  The earlier estimate of 17 GB of host memory for a flagship checkpoint
+  holds no serialised copy. Each file is then hashed by reading it back in
+  chunks, which costs one extra read per file and no extra memory. The copy
+  that remains is the trainer's snapshot. The earlier estimate of 17 GB of host memory for a flagship checkpoint
   therefore halves; whether the remaining copy fits Colab's host memory is to
   be measured on Colab.
 - **Retention reads result records in the store**, over records in the
@@ -214,12 +217,17 @@ Decided by the owner on 2 December 2026, each from a multiple-choice question:
 - **A branch and a pull request**, so CI gives the Linux result of each piece
   before the owner reviews it.
 
+Added by the engineer and **waiting for the owner's yes**, because each adds
+a sentence to a requirement in `docs/SRS.md`:
+
+- **FR-RLY-04: if a result record cannot be read, nothing is deleted.** The
+  record that cannot be read may be the one that protects a gate checkpoint.
+- **FR-RLY-10: if no retained checkpoint passes verification, training is
+  refused and the run is never started again from nothing.** Without it, a
+  damaged store would look like a new run and silently discard weeks of work.
+
 Decided by the engineer within those answers:
 
-- **Hash by reading back, not while writing.** The owner accepted "hashed
-  while streaming"; with the library writing the file there is no stream to
-  hash, so each file is read back once in chunks. Memory use stays constant.
-  The cost is one extra read of each file per checkpoint.
 - **Only verification failures cause a fallback.** Treating an unreachable
   store as damage would throw away a checkpoint interval on every network
   error.
@@ -242,8 +250,8 @@ scripts/check.sh
 ```
 
 Result: lock check, formatter, linter, type checker and secret scan pass;
-409 tests passed and 1 skipped (the `torch.compile` test, no compiler on
-PATH). 93 of the tests are new: 54 for storage, 38 for checkpoints and one
+410 tests passed and 1 skipped (the `torch.compile` test, no compiler on
+PATH). 94 of the tests are new: 54 for storage, 39 for checkpoints and one
 config case. The whole suite took 45 seconds.
 
 What the new tests show:
@@ -263,6 +271,9 @@ What the new tests show:
   reaches a parser.
 - Retention keeps two, keeps a checkpoint a result record names, and deletes
   nothing when a record cannot be read (four kinds of bad record).
+- Publishing again at a step and epoch LATEST already lists writes nothing.
+- The canonical hash of each of the five named configs is the same on `main`
+  and on this branch.
 - A session at a lower epoch cannot publish, whether the takeover came before
   its publish or during its upload.
 
@@ -286,6 +297,10 @@ Not verified:
 - **Anything on a T4, an L4 or an A100, in bf16 or fp16, or on Colab.**
 
 Known limits:
+
+- After a fallback, the caller must pass the rejected checksums as `drop` to
+  its next publish. If it does not, the damaged checkpoint stays in LATEST and
+  retention removes the good one behind it. Piece 3 wires this and must test it.
 
 - LATEST itself has no checksum. If it cannot be parsed, loading is refused
   with a clear error and a member must look at the store.

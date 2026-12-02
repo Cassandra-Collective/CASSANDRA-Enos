@@ -344,6 +344,34 @@ def test_a_publish_that_dies_at_any_stage_leaves_the_previous_checkpoint_latest(
     assert folders(storage) == [good.directory, after.directory]
 
 
+def test_publishing_the_same_step_twice_touches_nothing_latest_vouches_for(
+    make_trainer: TrainerFactory, quick: Config, storage: LocalFolderStorage, publish: Publisher
+) -> None:
+    """A session asked to save again at a step it has already published."""
+    trainer = make_trainer(quick)
+    train(trainer, 3)
+    first = publish(storage, trainer)
+
+    def no_write(operation: str, key: str) -> None:
+        raise AssertionError(f"{operation} of {key}: a published checkpoint was written again")
+
+    again = publish_checkpoint(
+        Hooked(storage, no_write),
+        RUN,
+        trainer.snapshot(),
+        epoch=1,
+        scratch=storage.root.parent / "scratch",
+        now=NOW + 3600,
+    )
+    assert again.ref == first.ref
+    assert listed(storage) == [first.ref.directory]
+
+    # A later session at the same step has its own epoch, and so its own folder.
+    other = publish(storage, trainer, epoch=2)
+    assert other.ref.directory == "step-000000003-e0002"
+    assert listed(storage) == [other.ref.directory, first.ref.directory]
+
+
 def test_a_refusal_that_changed_nothing_is_tried_again(
     make_trainer: TrainerFactory, quick: Config, storage: LocalFolderStorage, publish: Publisher
 ) -> None:

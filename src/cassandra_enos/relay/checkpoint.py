@@ -350,6 +350,13 @@ def publish_checkpoint(
     _refuse_if_fenced(current, epoch, run)
 
     directory = checkpoint_directory(step, epoch)
+    # One session holds an epoch, and it cannot be at one step in two states.
+    # So a folder LATEST already lists is this very checkpoint: writing it
+    # again would touch files LATEST vouches for, and change nothing.
+    for published in () if current is None else current[0].checkpoints:
+        if published.directory == directory:
+            return PublishResult(ref=published, deleted=(), retention_error=None)
+
     folder = scratch / directory
     try:
         files = _write_local(snapshot, folder)
