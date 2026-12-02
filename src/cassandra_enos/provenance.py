@@ -6,10 +6,13 @@ project is always run from a clone and never from a published wheel.
 """
 
 import subprocess
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
 UNKNOWN_COMMIT = "unknown"
+# What can change a training result: the code, and what it is built on.
+RESULT_PATHS = ("src", "pyproject.toml", "uv.lock")
 
 
 class ProvenanceError(RuntimeError):
@@ -99,3 +102,25 @@ def is_ancestor(ancestor: str, descendant: str, root: Path | None = None) -> boo
     if result.returncode not in (0, 1):
         raise ProvenanceError(f"git merge-base failed: {result.stderr.strip()}")
     return result.returncode == 0
+
+
+def paths_differ(
+    old: str, new: str, paths: Sequence[str] = RESULT_PATHS, root: Path | None = None
+) -> bool:
+    """Whether anything under ``paths`` differs between two commits.
+
+    Raises ``ProvenanceError`` if either commit is not in this checkout, for
+    instance one that was never pushed, or a shallow clone.
+    """
+    root = root or repo_root()
+    result = subprocess.run(
+        ["git", "-C", str(root), "diff", "--quiet", old, new, "--", *paths],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if result.returncode not in (0, 1):
+        raise ProvenanceError(
+            f"cannot compare commit {old[:12]} with {new[:12]}: {result.stderr.strip()}"
+        )
+    return result.returncode == 1

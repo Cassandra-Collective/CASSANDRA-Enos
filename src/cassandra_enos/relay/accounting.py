@@ -15,7 +15,7 @@ cost is a lower bound. Every sum says how many such segments it contains.
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 
-from cassandra_enos.relay.runlog import SegmentRecord, read_run_log
+from cassandra_enos.relay.runlog import NO_DEVICE, SegmentRecord, read_run_log
 from cassandra_enos.relay.storage import Storage
 
 _RUNLOG_SUFFIX = "/runlog.jsonl"
@@ -52,7 +52,8 @@ def summarise(records: Iterable[SegmentRecord]) -> Usage:
         lost += record.lost
         tokens += record.tokens_trained
         units += record.compute_units
-        hours[record.gpu_type] = hours.get(record.gpu_type, 0.0) + record.seconds / 3600.0
+        if record.gpu_type != NO_DEVICE:
+            hours[record.gpu_type] = hours.get(record.gpu_type, 0.0) + record.seconds / 3600.0
     return Usage(
         segments=segments,
         lost_segments=lost,

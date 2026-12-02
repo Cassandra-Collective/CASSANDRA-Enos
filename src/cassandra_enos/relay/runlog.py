@@ -28,15 +28,27 @@ from cassandra_enos.relay.storage import Storage, VersionConflictError
 
 RUNLOG_SCHEMA = 1
 SESSION_LOST = "session_lost"
+NON_FINITE_LOSS = "non_finite_loss"
+PUBLISH_FAILED = "publish_failed"
+REFUSED = "refused"
+ERROR = "error"
 STOP_REASONS = (
     "completed",
     "step_budget",
     "time_budget",
     "stop_requested",
-    "non_finite_loss",
+    NON_FINITE_LOSS,
     # The session died. The next holder wrote this line from the baton.
     SESSION_LOST,
+    # A checkpoint could not be stored, so the segment ends at an earlier one.
+    PUBLISH_FAILED,
+    # The baton was claimed, then a resume check refused to train.
+    REFUSED,
+    # Training raised an error.
+    ERROR,
 )
+# The GPU type of a segment that used no device: a baton freed by command.
+NO_DEVICE = "none"
 _APPEND_TRIES = 8
 
 

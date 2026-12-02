@@ -305,8 +305,10 @@ Known limits:
 - The account label is not proof of who is typing it. Anyone with write
   access to the store can claim under any label.
 - One combined test command ran past ten minutes once during this work. Its
-  results were all passes, and each part has since run in normal time. The
-  cause was not found.
+  results were all passes. The cause was found during piece 3, when it
+  happened again: the laptop went to sleep in the middle of the run. The
+  clock jumped by over an hour while the test process had used one minute of
+  processor time. No test was slow.
 
 ## Related Docs
 

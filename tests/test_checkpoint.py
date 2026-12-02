@@ -623,13 +623,27 @@ def test_a_checkpoint_a_result_record_names_is_never_deleted(
     train(trainer, 3)
     gate = publish(storage, trainer).ref
     measured = trainer.snapshot()
-    record = {"run": RUN, "metric": "val_loss", "checkpoint_checksum": gate.checksum}
+    pass_line = {"gate": "G1", "metric": "val_loss", "threshold": 3.28, "direction": "<="}
+    record = {
+        "run": RUN,
+        "metric": "val_loss",
+        "checkpoint_checksum": gate.checksum,
+        "pass_line": pass_line,
+    }
     storage.put(f"runs/{RUN}/results/g1-val-loss.json", json.dumps(record).encode())
 
     published = []
     for _ in range(3):
         train(trainer, 3)
         published.append(publish(storage, trainer).ref.directory)
+        # An evaluation in the middle of a run names a checkpoint and carries
+        # no pass line. It is a record, and it protects nothing.
+        check = {
+            "run": RUN,
+            "checkpoint_checksum": publish(storage, trainer).ref.checksum,
+            "pass_line": None,
+        }
+        storage.put(f"runs/{RUN}/results/check-{len(published)}.json", json.dumps(check).encode())
 
     assert listed(storage) == published[-2:][::-1], "LATEST lists the newest two as always"
     assert folders(storage) == [gate.directory, *published[-2:]]

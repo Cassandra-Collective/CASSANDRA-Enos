@@ -268,6 +268,12 @@ class RelayConfig:
     # On a store without an atomic conditional write, a claim is confirmed by
     # reading the baton back after this long (FR-RLY-06).
     claim_confirm_seconds: float = unhashed(15.0)
+    # Training stops this long before a segment's time budget ends, to leave
+    # room for the last checkpoint to be written and uploaded (FR-RLY-14).
+    final_save_minutes: float = unhashed(15.0)
+    # A save that fails because the store fails is retried for this long
+    # (proposed).
+    save_retry_minutes: float = unhashed(5.0)
 
     def __post_init__(self) -> None:
         _require(self.retain_checkpoints >= 1, "relay.retain_checkpoints must be at least 1")
@@ -279,6 +285,8 @@ class RelayConfig:
         _require(
             self.claim_confirm_seconds >= 0.0, "relay.claim_confirm_seconds must not be negative"
         )
+        _require(self.final_save_minutes >= 0.0, "relay.final_save_minutes must not be negative")
+        _require(self.save_retry_minutes >= 0.0, "relay.save_retry_minutes must not be negative")
 
     @property
     def checkpoint_interval_seconds(self) -> float:

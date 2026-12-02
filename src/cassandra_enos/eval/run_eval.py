@@ -1,0 +1,117 @@
+"""Evaluating a run in the store: validation loss as a result record (FR-EVL-01).
+
+Evaluation reads a run and writes only result records (FR-EVL-07). It is
+handed a read-only view of the store, so it cannot touch the baton, the run
+log, LATEST or a checkpoint even by mistake. It never claims the baton: a run
+can be evaluated while someone else trains it.
+
+The record's hours, compute units and GPU types come from the run log
+(FR-EVL-06), not from anything typed in.
+"""
+
+from pathlib import Path
+
+from cassandra_enos.clock import Clock, SystemClock
+from cassandra_enos.config import Config
+from cassandra_enos.device import DeviceInfo
+from cassandra_enos.eval.passline import PassLine
+from cassandra_enos.eval.record import ResultRecord, build_result_record
+from cassandra_enos.metrics import ListSink
+from cassandra_enos.provenance import CodeState
+from cassandra_enos.relay.acceptance import VAL_LOSS, result_key
+from cassandra_enos.relay.accounting import run_usage
+from cassandra_enos.relay.checkpoint import load_checkpoint, results_prefix
+from cassandra_enos.relay.storage import ReadOnlyStorage, Storage
+from cassandra_enos.run import prepare_run
+from cassandra_enos.trainer import Trainer
+
+
+class EvalError(RuntimeError):
+    """A run could not be evaluated."""
+
+
+def evaluate_val_loss(
+    storage: Storage,
+    run: str,
+    config: Config,
+    *,
+    cache_dir: Path,
+    scratch: Path,
+    clock: Clock | None = None,
+    device: DeviceInfo | None = None,
+    code: CodeState | None = None,
+    allow_dirty: bool = False,
+    pass_line: PassLine | None = None,
+    pass_line_commit: str = "",
+    not_tested: tuple[str, ...] = (),
+) -> ResultRecord:
+    """Validation loss of the run's newest verified checkpoint, as a result record.
+
+    The record is written to ``runs/<run>/results/`` in the store and
+    returned. ``config`` must be the run's config: its hash is compared with
+    the checkpoint's. With a ``pass_line`` the record says pass or fail, and
+    retention then keeps the checkpoint it was measured on (FR-RLY-04).
+
+    Nothing but that one record is written. The model is built from the
+    checkpoint and discarded.
+    """
+    clock = clock or SystemClock()
+    view = ReadOnlyStorage(storage, writable_prefix=results_prefix(run))
+    loaded = load_checkpoint(view, run, scratch=scratch)
+    if loaded is None:
+        raise EvalError(f"run {run!r} has no checkpoint to evaluate")
+    state = loaded.snapshot.state
+    if state["config_hash"] != config.canonical_hash():
+        raise EvalError(
+            f"run {run!r} was trained with config hash {str(state['config_hash'])[:12]}, and "
+            f"the config given hashes to {config.canonical_hash()[:12]}"
+        )
+
+    setup = prepare_run(
+        config,
+        seed=int(state["seed"]),
+        cache_dir=cache_dir,
+        device=device,
+        code=code,
+        allow_dirty=allow_dirty,
+    )
+    trainer = Trainer(setup, clock=clock, metrics=ListSink())
+    trainer.restore(loaded.snapshot)
+    result = trainer.validate()
+
+    usage = run_usage(view, run)
+    notes = list(not_tested)
+    if loaded.fallback:
+        notes.append("The run's newest checkpoint failed verification; this is the one before it")
+    if usage.is_lower_bound:
+        notes.append(
+            f"{usage.lost_segments} segment(s) were lost sessions, so hours and compute units "
+            "are lower bounds"
+        )
+    if setup.dirty_override:
+        notes.append("Evaluated with uncommitted code changes")
+    record = build_result_record(
+        run=run,
+        checkpoint_checksum=loaded.ref.checksum,
+        checkpoint_step=loaded.ref.step,
+        metric=VAL_LOSS,
+        value=result.loss,
+        gpu_hours_by_type=usage.gpu_hours_by_type,
+        compute_units=usage.compute_units,
+        tokens_trained=int(state["tokens_trained"]),
+        seeds=(int(state["seed"]),),
+        # The commit the checkpoint was trained on, not the one evaluating it.
+        code_commit=str(state["code_commit"]),
+        config_hash=config.canonical_hash(),
+        tokenizer_hash=config.tokenizer.vocab_hash,
+        not_tested=tuple(notes),
+        created_at=clock.now(),
+        val_split_checksum=result.split_checksum,
+        val_tokens=result.tokens,
+        pass_line=pass_line,
+        pass_line_commit=pass_line_commit,
+        eval_gpu_type=setup.device.gpu_type,
+        eval_precision=setup.precision,
+    )
+    view.put(result_key(run, VAL_LOSS, loaded.ref.step), record.to_json().encode("utf-8"))
+    return record

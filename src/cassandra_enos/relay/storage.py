@@ -167,3 +167,56 @@ class Storage(Protocol):
         object is then unchanged by this call.
         """
         ...
+
+
+class ReadOnlyError(StorageError):
+    """A write was tried through a read-only view of the store."""
+
+
+class ReadOnlyStorage:
+    """A view of a store for evaluation (FR-EVL-07).
+
+    Everything can be read. The only write allowed is a ``put`` under
+    ``writable_prefix``, which is where a run's result records live.
+    Evaluation is given this view, so it cannot change a run even by mistake.
+    """
+
+    def __init__(self, inner: Storage, *, writable_prefix: str) -> None:
+        self._inner = inner
+        self._writable_prefix = writable_prefix
+
+    @property
+    def atomic_conditional_put(self) -> bool:
+        return self._inner.atomic_conditional_put
+
+    def _refuse(self, operation: str, key: str) -> ReadOnlyError:
+        return ReadOnlyError(
+            f"{operation} of {key!r} refused: evaluation reads a run and writes only result "
+            f"records under {self._writable_prefix!r}"
+        )
+
+    def put(self, key: str, data: bytes) -> str:
+        if not key.startswith(self._writable_prefix):
+            raise self._refuse("put", key)
+        return self._inner.put(key, data)
+
+    def put_file(self, key: str, source: Path, *, sha256: str) -> None:
+        raise self._refuse("put_file", key)
+
+    def get(self, key: str, *, sha256: str | None = None) -> bytes:
+        return self._inner.get(key, sha256=sha256)
+
+    def get_file(self, key: str, destination: Path, *, sha256: str) -> None:
+        self._inner.get_file(key, destination, sha256=sha256)
+
+    def get_versioned(self, key: str) -> Versioned | None:
+        return self._inner.get_versioned(key)
+
+    def list_keys(self, prefix: str) -> list[str]:
+        return self._inner.list_keys(prefix)
+
+    def delete(self, key: str) -> None:
+        raise self._refuse("delete", key)
+
+    def conditional_put(self, key: str, data: bytes, *, expected_version: str | None) -> str:
+        raise self._refuse("conditional_put", key)

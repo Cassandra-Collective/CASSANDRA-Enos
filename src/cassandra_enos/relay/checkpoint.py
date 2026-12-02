@@ -473,7 +473,12 @@ def load_checkpoint(storage: Storage, run: str, *, scratch: Path) -> LoadedCheck
 
 
 def protected_checksums(storage: Storage, run: str) -> frozenset[str]:
-    """Checksums of the checkpoints a result record in the store names (FR-RLY-04).
+    """Checksums of the checkpoints a gate result was measured on (FR-RLY-04).
+
+    A gate result is a result record in the store that carries a pass line.
+    A record without one is kept as a record, and does not stop retention
+    from deleting its checkpoint: an evaluation in the middle of a run would
+    otherwise keep gigabytes for good.
 
     Raises ``RetentionBlockedError`` if any record cannot be read: a record
     that cannot be read may be the one that protects a gate checkpoint.
@@ -485,11 +490,13 @@ def protected_checksums(storage: Storage, run: str) -> frozenset[str]:
             checksum = record["checkpoint_checksum"]
             if not isinstance(checksum, str) or not checksum:
                 raise ValueError("checkpoint_checksum is empty")
-        except (ValueError, KeyError, TypeError) as error:
+            has_pass_line = record.get("pass_line") is not None
+        except (ValueError, KeyError, TypeError, AttributeError) as error:
             raise RetentionBlockedError(
                 f"result record {key} cannot be read ({error}), so no checkpoint is deleted"
             ) from error
-        found.add(checksum)
+        if has_pass_line:
+            found.add(checksum)
     return frozenset(found)
 
 

@@ -120,6 +120,14 @@ The job is to make them runnable and to say exactly how to run them.
 | Epoch in LATEST | Raised by every claim, not only by a takeover |
 | Where a segment ends (FR-RLY-12, FR-RLY-15) | At its last published checkpoint, read from LATEST, for a normal and a lost line alike. A run is complete only when the checkpoint of its last step is published. The owner accepted both phrases in the SRS on 2 December 2026 |
 | Run identity (FR-RLY-05) | The baton fixes the run's config hash, seed and total steps at the first claim. A claim that brings others is refused |
+| A save the store refuses (FR-RLY-02) | Retried for `relay.save_retry_minutes` (5, proposed). A periodic save that still fails does not stop training; two in a row do. The baton is released with `publish_failed` |
+| When the resume checks run (FR-RLY-09) | Before the claim, so a refusal changes nothing in the store, and again on the checkpoint that was loaded. That later refusal releases the baton and leaves an empty line marked `refused` |
+| Time budget (FR-RLY-14) | `--hours` is required. Training stops `relay.final_save_minutes` (15) before it |
+| `enos relay takeover` and `release` | Both take the baton over and free it at once, without training. `release` is for the caller's own baton; `takeover` also for another member's once stale. `enos train --takeover` takes over and trains |
+| After a non-finite loss (FR-TRN-08) | The next turn is refused until the run has a newer checkpoint, unless `--resume-after-non-finite` is given, which is recorded |
+| An error while training | The baton is released with the reason `error`, and the error is raised again |
+| Acceptance record (FR-RLY-16 to 18) | `enos relay accept` writes it under `registry/relay_acceptance/` for a member to commit. The gate-run guard needs both relays within the range, every run on a GPU, and no change under `src/`, `pyproject.toml` or `uv.lock` since |
+| Which records protect a checkpoint (FR-RLY-04) | Only a result record that carries a pass line |
 | Local-folder backend | Two modes: one with an atomic conditional write, one without, as a shared mounted Drive behaves, so the read-back claim of FR-RLY-06 is tested |
 | Relay test in CI | A four-segment relay on a CPU in fp32 must be bit-identical to an uninterrupted run, and the five-seed comparison of the real test also runs, with the tiny model |
 | Checkpoint writing | The safetensors library writes the tensors straight to files, with no serialised copy in memory (measured: 1 MiB extra for 256 MiB). Each file is then hashed by reading it back in chunks. The trainer's snapshot is the one copy of the state in host memory |
@@ -147,7 +155,8 @@ owner's review:
 2. The baton, the run log and accounting. **Built**, on the same branch; see
    `docs/implementations/2026-12-02-relay-baton-and-run-log.md`.
 3. `enos train`, `enos relay`, `enos eval`, the resume checks and the relay
-   acceptance test on a CPU in CI.
+   acceptance test on a CPU in CI. **Built**, on the same branch; see
+   `docs/implementations/2026-12-02-relay-turn-and-commands.md`.
 4. The relay notebook and the written steps for the real acceptance test on
    Colab, including the mixed-GPU relay.
 5. The Hugging Face backend, only after the local backend passes every relay
@@ -165,6 +174,13 @@ Still to ask the owner, when it starts to block:
   step count waits on the G0 numbers.
 
 Notes for whoever builds it:
+
+- `run_turn` in `relay/turn.py` is the whole turn, and `enos train` only
+  parses arguments for it. A notebook should call the command, not rebuild
+  the steps.
+- On a laptop a long check can appear to hang when the machine sleeps. The
+  clock jumps and the tests go on afterwards. It happened twice on
+  2 December 2026.
 
 - The trainer hands a `Snapshot` to a checkpoint hook and restores from one.
   `relay/checkpoint.py` publishes a snapshot to the store and loads one back,
@@ -224,8 +240,9 @@ src/cassandra_enos/
   run.py              everything checked before a run may start
   state.py            tensors and JSON for checkpoints, no pickle
   relay/              storage interface, local-folder backend, checkpoints in the store,
-                      baton, run log, accounting
-  eval/               validation loss, pass lines, result records
+                      baton, run log, accounting, resume checks, the relay turn,
+                      the acceptance record and the gate-run guard
+  eval/               validation loss, pass lines, result records, evaluating a run
   bench.py            the G0 benchmark: a batch-size sweep driving the trainer
   accounts.py         account labels; an email address is refused
   device.py, provenance.py, clock.py, metrics.py, cli.py

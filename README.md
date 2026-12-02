@@ -59,8 +59,44 @@ uv run enos bench --account member-a --burn-rate 1 --config tiny --sizes 2 4 8
 The last command is the G0 benchmark on a CPU with the tiny model. To run the
 real one on Colab, see [docs/G0_BENCHMARK.md](docs/G0_BENCHMARK.md).
 
-Training is driven from Python for now; the one-command relay turn comes with
-the relay layer. The tests in `tests/test_trainer.py` show the trainer in use.
+### Take a relay turn
+
+One command claims the run's baton, resumes from the newest checkpoint,
+trains, saves and releases. On a CPU with the tiny model and a folder as the
+checkpoint store:
+
+```bash
+uv run enos train --config tiny --account member-a --burn-rate 0 --hours 1 --max-steps 60 --store local/store
+```
+
+```bash
+uv run enos train --config tiny --account member-b --burn-rate 0 --hours 1 --store local/store
+```
+
+The second command continues where the first stopped and completes the run.
+Then look at what happened, what it cost, and how well the model does:
+
+```bash
+uv run enos relay status --run tiny-seed0 --store local/store
+```
+
+```bash
+uv run enos relay usage --store local/store
+```
+
+```bash
+uv run enos eval val-loss --config tiny --store local/store
+```
+
+`--account` is a label, never an email address. `--burn-rate` is the compute
+units per hour Colab shows for the runtime. `--hours` is the session time you
+expect to have; training stops 15 minutes before it to save. The store can
+also be named once with the `ENOS_STORE` variable. If your session dies,
+`enos train --takeover` takes your own baton back and trains, and
+`enos relay release` frees it without training.
+
+None of this has been run on Colab or against the team's checkpoint store,
+which is not built yet.
 
 ## Check a change
 
