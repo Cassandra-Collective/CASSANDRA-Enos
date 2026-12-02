@@ -9,12 +9,15 @@ Nothing here uses pickle.
 import base64
 import json
 import random
+from pathlib import Path
 from typing import Any
 
 import numpy as np
 import torch
 from safetensors.torch import load as _load_tensors
+from safetensors.torch import load_file as _load_tensors_file
 from safetensors.torch import save as _save_tensors
+from safetensors.torch import save_file as _save_tensors_file
 from torch import Tensor
 
 JsonDict = dict[str, Any]
@@ -33,6 +36,23 @@ def tensors_to_bytes(tensors: dict[str, Tensor]) -> bytes:
 
 def bytes_to_tensors(data: bytes) -> dict[str, Tensor]:
     return _load_tensors(data)
+
+
+def tensors_to_file(tensors: dict[str, Tensor], path: Path) -> None:
+    """Write named tensors to ``path`` in the safetensors format.
+
+    The library writes from the tensors' own memory, so no serialised copy is
+    held (measured with safetensors 0.8.0). The file has the same bytes as
+    ``tensors_to_bytes`` gives.
+    """
+    _save_tensors_file(
+        {name: tensor.detach().cpu().contiguous() for name, tensor in tensors.items()}, path
+    )
+
+
+def file_to_tensors(path: Path) -> dict[str, Tensor]:
+    """Read a safetensors file. The format holds only tensors, never code (NFR-09)."""
+    return _load_tensors_file(path)
 
 
 def json_to_bytes(value: JsonDict) -> bytes:

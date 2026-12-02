@@ -15,7 +15,10 @@ all. No row in this file says anything about a T4, an L4, an A100 or a real
 Colab session. Requirements the SRS verifies by Demo or Analysis still need
 their recorded run on Colab hardware, whatever this file says.
 
-Milestones: 1 foundation, 2 core, 3 benchmark, 4 relay.
+Milestones: 1 foundation, 2 core, 3 benchmark, 4 relay. Milestone 4 is built in five pieces:
+storage and checkpoints; baton, run log and accounting; the commands and the
+acceptance test on a CPU; the notebook and the Colab steps; the Hugging Face
+backend.
 
 ## Foundation
 
@@ -23,7 +26,7 @@ Milestones: 1 foundation, 2 core, 3 benchmark, 4 relay.
 | --- | --- | --- | --- | --- | --- |
 | NFR-07 | No credentials in the repository or in notebook output; scan on every change | Test | 1 | tested | `tests/test_secret_scan.py`; `tests/test_repo_hygiene.py::test_committed_notebooks_carry_no_saved_output`; `tests/test_colab.py::test_a_notebook_holds_no_credential_and_no_email_address`; CI step "secret scan". Reading tokens from Colab's secret store is not built yet (milestone 4, with the first backend that needs a token) |
 | NFR-11 | Apache-2.0; third-party notices kept; dataset and generator licences recorded before use | Inspection | 1 | implemented | `LICENSE`, `NOTICE`, `THIRD_PARTY_NOTICES.md`; `tests/test_repo_hygiene.py::test_licence_is_the_official_apache_2_0_text`; a manifest without a licence is refused (`tests/test_data.py::test_a_dataset_without_a_recorded_licence_is_refused`). The GPT-2 vocabulary's licence is recorded. No FineWeb or ClimbMix licence is recorded yet because neither is used yet |
-| NFR-14 | CPU tests with a tiny model in under ten minutes, on every change to main | Test | 1 to 4 | implemented | `.github/workflows/ci.yml` runs the suite with a ten-minute limit; the suite takes about a minute on 4 CPU cores, and its first run on GitHub passed. Covered so far: config hashing (`tests/test_config.py`), cursor resume (`tests/test_data.py`), snapshot round-trip and exact resume (`tests/test_trainer.py`). Checkpoint storage and baton rules arrive with milestone 4. The release guard is out of scope for this build |
+| NFR-14 | CPU tests with a tiny model in under ten minutes, on every change to main | Test | 1 to 4 | implemented | `.github/workflows/ci.yml` runs the suite with a ten-minute limit; the suite takes about a minute on 4 CPU cores, and its first run on GitHub passed. Covered so far: config hashing (`tests/test_config.py`), cursor resume (`tests/test_data.py`), snapshot round-trip and exact resume (`tests/test_trainer.py`). Checkpoint storage is covered by `tests/test_storage.py` and `tests/test_checkpoint.py`. Baton rules arrive with piece 2 of milestone 4. The release guard is out of scope for this build |
 | NFR-17 | Dependencies pinned in a lock file | Inspection | 1 | tested | `uv.lock`; `tests/test_repo_hygiene.py` pin tests; `uv lock --check` in `scripts/check.sh` |
 | NFR-18 | Formatter, linter and type checker on every change | Test | 1 | tested | `scripts/check.sh` (ruff format, ruff check, mypy strict), run by CI and by pre-commit |
 
@@ -90,19 +93,19 @@ Milestones: 1 foundation, 2 core, 3 benchmark, 4 relay.
 
 | ID | Requirement, in short | SRS verifies by | Milestone | Status | Covered by |
 | --- | --- | --- | --- | --- | --- |
-| FR-RLY-01 | Checkpoint contents: weights, optimizer, step, cursor, random state, config hash, commit | Test | 4 | not started | |
+| FR-RLY-01 | Checkpoint contents: weights, optimizer, step, cursor, random state, config hash, commit | Test | 4 | tested | `tests/test_checkpoint.py::test_a_checkpoint_holds_everything_needed_to_continue`, `::test_a_loaded_checkpoint_is_the_snapshot_that_was_published`, `::test_a_run_resumed_through_the_store_is_bit_identical_to_an_uninterrupted_one` (four sessions, tiny model, fp32, local-folder store) |
 | FR-RLY-02 | Checkpoint every 20–30 minutes and at segment end | Demo | 4 | not started | |
-| FR-RLY-03 | Atomic checkpoint write | Test | 4 | not started | |
-| FR-RLY-04 | Keep the last two verified checkpoints and every gate checkpoint | Test | 4 | not started | |
+| FR-RLY-03 | Atomic checkpoint write | Test | 4 | tested | `tests/test_checkpoint.py::test_a_publish_that_dies_at_any_stage_leaves_the_previous_checkpoint_latest` (five stages); `tests/test_storage.py::test_put_file_verifies_the_checksum_before_anything_is_visible`, `::test_a_write_that_went_wrong_leaves_no_trace`. On the local-folder backend only: a real upload has not been tried |
+| FR-RLY-04 | Keep the last two verified checkpoints and every gate checkpoint | Test | 4 | tested | `tests/test_checkpoint.py::test_retention_keeps_the_last_two_checkpoints`, `::test_a_checkpoint_a_result_record_names_is_never_deleted`, `::test_a_result_record_that_cannot_be_read_stops_all_deletion`. The result records in these tests are placed by hand: evaluation writes them to the store in piece 3 |
 | FR-RLY-05 | Baton file; no training without holding it | Test | 4 | not started | |
-| FR-RLY-06 | At most one of two simultaneous claims succeeds | Test | 4 | not started | |
+| FR-RLY-06 | At most one of two simultaneous claims succeeds | Test | 4 | not started | The baton claim arrives in piece 2. The conditional write it rests on is tested: `tests/test_storage.py::test_of_many_threads_writing_at_once_exactly_one_succeeds`, `::test_of_several_processes_claiming_at_once_exactly_one_succeeds`, `::test_without_an_atomic_write_two_writers_can_both_succeed` |
 | FR-RLY-07 | Heartbeat with every checkpoint; stale after three intervals | Test | 4 | not started | |
 | FR-RLY-08 | Stale baton changes hands only by explicit takeover, recorded | Test | 4 | not started | |
 | FR-RLY-09 | Resume verifies checksum, config hash and commit; refuses and releases on mismatch | Test | 4 | not started | |
-| FR-RLY-10 | Fall back to the previous verified checkpoint and record it | Test | 4 | not started | |
+| FR-RLY-10 | Fall back to the previous verified checkpoint and record it | Test | 4 | implemented | Fallback and refusal: `tests/test_checkpoint.py::test_a_damaged_object_is_caught_and_the_previous_checkpoint_is_used` (each of the four objects), `::test_a_missing_object_is_caught_like_a_damaged_one`, `::test_when_every_checkpoint_is_damaged_the_run_is_refused`, `::test_an_unreachable_store_is_not_mistaken_for_a_damaged_checkpoint`. The loader reports what it rejected; writing that into the run log arrives with the run log in piece 2 |
 | FR-RLY-11 | Refuse a precision mismatch unless the config allows it | Test | 4 | not started | |
 | FR-RLY-12 | One run-log line per segment | Inspection | 4 | not started | |
-| FR-RLY-13 | One storage interface for checkpoints, baton and run log | Inspection | 4 | not started | |
+| FR-RLY-13 | One storage interface for checkpoints, baton and run log | Inspection | 4 | implemented | `src/cassandra_enos/relay/storage.py` and its local-folder backend, `tests/test_storage.py`. Checkpoints go through it. The baton and the run log arrive in piece 2 and the Hugging Face backend in piece 5 |
 | FR-RLY-14 | A segment stops itself before the session limit | Demo | 4 | not started | |
 | FR-RLY-15 | Completed run: baton closed, cannot be claimed | Test | 4 | not started | |
 | FR-RLY-16 | Relay acceptance test: four segments against an uninterrupted run | Analysis | 4 | not started | |
@@ -118,7 +121,7 @@ Milestones: 1 foundation, 2 core, 3 benchmark, 4 relay.
 | NFR-03 | Runs on Colab T4, L4 and A100 with stock PyTorch | Demo | 2 to 4 | implemented | No compiled extension: `tests/test_model.py::test_the_model_code_uses_stock_pytorch_only`. `notebooks/g0_benchmark.ipynb` and `tools/colab_install.py` are checked for form and for their install decisions in `tests/test_colab.py`. Nothing has run on a T4, L4 or A100, and the notebook has never been opened on Colab |
 | NFR-04 | The Enos config fits 22.5 GB on an L4 | Demo | 2 | not started | `enos config show enos --gpu-memory-gb 22.5` gives an uncalibrated estimate only. The short proving run on an L4 is outstanding, and the Enos config is provisional |
 | NFR-05 | An unplanned session end loses at most one checkpoint interval | Demo | 4 | not started | |
-| NFR-09 | Safe loading: from the team's store, after a checksum match, without executing code | Test | 4 | implemented | Weights and optimizer state are safetensors and everything else is JSON, with no pickle: `tests/test_support.py::test_saved_tensors_are_not_pickle_and_garbage_does_not_load`. Loading only from the store after a checksum match arrives with milestone 4 |
+| NFR-09 | Safe loading: from the team's store, after a checksum match, without executing code | Test | 4 | tested | Weights and optimizer state are safetensors and everything else is JSON, with no pickle: `tests/test_support.py::test_saved_tensors_are_not_pickle_and_garbage_does_not_load`. A checkpoint is parsed only after its manifest matched LATEST and each file matched the manifest: `tests/test_checkpoint.py::test_nothing_is_parsed_before_its_checksum_matched`. Tested against the local-folder store only |
 | NFR-10 | Accounts identified by label, never by email address | Inspection | 3 and 4 | implemented | An account is named by a validated label and an email address is refused: `tests/test_bench.py::test_an_email_address_is_never_accepted_as_an_account`. The run log and baton use the same check in milestone 4 |
 | NFR-12 | A relay turn is one notebook and one command | Demo | 4 | not started | |
 | NFR-13 | Step, loss, tokens per second, memory, time to next checkpoint and budget left are visible | Demo | 2 and 4 | implemented | The log line carries step, loss, tokens per second, memory, time to the next checkpoint and budget left: `tests/test_trainer.py::test_log_records_carry_what_a_member_watches`. Seeing it during a Colab segment is outstanding |

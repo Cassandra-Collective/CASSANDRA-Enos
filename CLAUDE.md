@@ -110,9 +110,11 @@ The job is to make them runnable and to say exactly how to run them.
 | Mixed-GPU relay (FR-RLY-17) | L4 and A100, both bf16, so the config is the same as the uninterrupted run's. A relay with a T4 is added only if G0 shows the team will train on T4s |
 | L4-hours (FR-EVL-06, NFR-15) | Wall-clock hours on L4 cards only. Hours on every type are reported by type, and compute units are the total across types. No conversion |
 | `eval` in milestone 4 | Validation loss only, through a read-only view of the store that can write nothing but result records |
+| Checkpoint folders | Named `step-<n>-e<epoch>`, so a session that was taken over can never write into the new holder's folder |
+| Where milestone 4 is built | On the branch `milestone-4-relay` with one pull request, so CI gives the Linux result of each piece. The owner merges at the end of the milestone |
 | Local-folder backend | Two modes: one with an atomic conditional write, one without, as a shared mounted Drive behaves, so the read-back claim of FR-RLY-06 is tested |
 | Relay test in CI | A four-segment relay on a CPU in fp32 must be bit-identical to an uninterrupted run, and the five-seed comparison of the real test also runs, with the tiny model |
-| Checkpoint writing | Tensors are written straight to files and hashed while streaming, never serialised in memory first |
+| Checkpoint writing | The safetensors library writes the tensors straight to files, with no serialised copy in memory (measured: 1 MiB extra for 256 MiB). Each file is then hashed by reading it back in chunks. The trainer's snapshot is the one copy of the state in host memory |
 
 ## Where the work stands
 
@@ -131,7 +133,9 @@ The milestone is built in five pieces. Stop after each one and wait for the
 owner's review:
 
 1. The storage interface, the local-folder backend and checkpoints: atomic
-   write, chained checksums, retention, fallback.
+   write, chained checksums, retention, fallback. **Built**, on the branch
+   `milestone-4-relay`; see
+   `docs/implementations/2026-12-02-relay-storage-and-checkpoints.md`.
 2. The baton, the run log and accounting.
 3. `enos train`, `enos relay`, `enos eval`, the resume checks and the relay
    acceptance test on a CPU in CI.
@@ -153,10 +157,9 @@ Still to ask the owner, when it starts to block:
 
 Notes for whoever builds it:
 
-- The trainer already hands a `Snapshot` to a checkpoint hook and restores
-  from one; `Snapshot.to_files()` gives the three checkpoint files as bytes.
-  For the flagship, write tensors straight to files instead, because a
-  snapshot plus its serialised copy would need about 17 GB of host RAM.
+- The trainer hands a `Snapshot` to a checkpoint hook and restores from one.
+  `relay/checkpoint.py` publishes a snapshot to the store and loads one back,
+  with fallback. The hook that joins the two, under the baton, is piece 3.
 - `prepare_run` reports when the uncommitted-code or memory override was
   used. FR-TRN-06 and FR-MOD-09 require both to be written to the run log.
 - Time, the device and storage are injected everywhere, so heartbeat ages,
@@ -201,6 +204,7 @@ src/cassandra_enos/
   trainer.py          the one trainer
   run.py              everything checked before a run may start
   state.py            tensors and JSON for checkpoints, no pickle
+  relay/              storage interface, local-folder backend, checkpoints in the store
   eval/               validation loss, pass lines, result records
   bench.py            the G0 benchmark: a batch-size sweep driving the trainer
   accounts.py         account labels; an email address is refused

@@ -252,6 +252,18 @@ class LogConfig:
         _require(self.log_interval >= 1, "log.log_interval must be at least 1")
 
 
+@dataclass(frozen=True)
+class RelayConfig:
+    """How a run is kept in the checkpoint store. None of it changes the result."""
+
+    # Verified checkpoints kept besides those a gate result was measured on
+    # (FR-RLY-04; the SRS proposes two).
+    retain_checkpoints: int = unhashed(2)
+
+    def __post_init__(self) -> None:
+        _require(self.retain_checkpoints >= 1, "relay.retain_checkpoints must be at least 1")
+
+
 def _coerce(section: str, name: str, expected: type, value: Any) -> Any:
     where = f"{section}.{name}"
     if expected is bool:
@@ -302,6 +314,7 @@ class Config:
     schedule: ScheduleConfig
     eval: EvalConfig
     log: LogConfig
+    relay: RelayConfig
 
     def __post_init__(self) -> None:
         if self.meta.status == "ready":

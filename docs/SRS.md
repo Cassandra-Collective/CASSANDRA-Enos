@@ -210,13 +210,13 @@ A session that dies leaves the baton held. The baton turns stale when its heartb
 | FR-RLY-01 | A checkpoint shall contain model weights, optimizer state, schedule step, data cursor, random-number state, config hash and code commit. | Must | Test |
 | FR-RLY-02 | A checkpoint shall be written every 20–30 minutes, at an interval set in the config, and at the end of each segment. | Must | Demo |
 | FR-RLY-03 | A checkpoint write shall be atomic: uploaded under a temporary name, verified by checksum, and only then marked as the latest. | Must | Test |
-| FR-RLY-04 | The store shall keep the last two verified checkpoints of a run **(proposed)** and every checkpoint a gate result was measured on. | Must | Test |
+| FR-RLY-04 | The store shall keep the last two verified checkpoints of a run **(proposed)** and every checkpoint a gate result was measured on, which is every checkpoint named by a result record in the store. If a record cannot be read, nothing shall be deleted. | Must | Test |
 | FR-RLY-05 | Each run shall have a baton file that names the holder, the claim time and the last heartbeat. Training shall refuse to start for an account that does not hold the baton. | Must | Test |
 | FR-RLY-06 | When two accounts claim at once, at most one claim shall succeed. Where the backend cannot guarantee this, the claim shall be confirmed by reading the baton back after a delay, and the limit shall be documented. | Must | Test |
 | FR-RLY-07 | The holder shall refresh the heartbeat with every checkpoint. A baton whose heartbeat is older than three checkpoint intervals **(proposed)** is stale. | Must | Test |
 | FR-RLY-08 | A stale baton shall change hands only by an explicit takeover command from another member, never automatically. Each takeover shall be recorded in the run log. | Must | Test |
 | FR-RLY-09 | On resume the system shall verify the checkpoint's checksum and compare its config hash and code commit with the local ones. On a mismatch it shall refuse to train and release the baton. | Must | Test |
-| FR-RLY-10 | If the latest checkpoint fails verification, the system shall fall back to the previous verified checkpoint and record the fallback. | Must | Test |
+| FR-RLY-10 | If the latest checkpoint fails verification, the system shall fall back to the previous verified checkpoint and record the fallback. If no retained checkpoint passes verification, it shall refuse to train and never start the run again from nothing. | Must | Test |
 | FR-RLY-11 | The system shall refuse to resume a run on a GPU whose precision mode differs from the run's, unless the run's config allows it. A T4 segment in fp16 is then never mixed into a bf16 run by accident. | Must | Test |
 | FR-RLY-12 | Each segment shall append one line to the run log: account label, GPU type, start and end step, tokens per second, compute units used, start and end time, and the reason it stopped. | Must | Inspection |
 | FR-RLY-13 | All access to checkpoints, the baton and the run log shall go through one storage interface. The team's backend is a private Hugging Face repository (OI-2, resolved); a local-folder backend serves tests. | Must | Inspection |
@@ -339,7 +339,8 @@ The field lists, the layout and the command names in this section are proposals 
 | Record | Fields | Written by | Kept in |
 | --- | --- | --- | --- |
 | Config | Model, data, tokenizer hash, optimizer, schedule, relay and evaluation settings; canonical hash | Team | Repository |
-| Checkpoint | Weights; optimizer state; a state file with step, data cursor, random-number state, config hash and code commit; a manifest with a checksum per file | Trainer | Checkpoint store |
+| Checkpoint | Weights; optimizer state; a state file with step, data cursor, random-number state, config hash and code commit; a manifest with the SHA-256 and size of each file. The SHA-256 of the manifest is the checkpoint's checksum, the value a result record names | Trainer | Checkpoint store |
+| LATEST | Run, epoch, and the verified checkpoints, newest first, each with its step, folder and checksum | Relay layer | Checkpoint store |
 | Baton | Run, state (free, held, complete), holder label, claim time, heartbeat time, last checkpoint step, version counter | Relay layer | Checkpoint store |
 | Run log | One line per segment: account label, GPU type, start and end step, tokens per second, compute units, start and end time, stop reason, takeover and fallback flags | Relay layer | Checkpoint store, copied to the repository at each gate |
 | Benchmark log | One line per benchmark run, with the fields of FR-BEN-04 | Benchmark | Repository |
@@ -353,11 +354,20 @@ The field lists, the layout and the command names in this section are proposals 
 runs/<run>/baton.json
 runs/<run>/runlog.jsonl
 runs/<run>/LATEST
-runs/<run>/checkpoints/step-<n>/weights
-runs/<run>/checkpoints/step-<n>/optimizer
-runs/<run>/checkpoints/step-<n>/state.json
-runs/<run>/checkpoints/step-<n>/manifest.json
+runs/<run>/config.json
+runs/<run>/checkpoints/step-<n>-e<epoch>/weights
+runs/<run>/checkpoints/step-<n>-e<epoch>/optimizer
+runs/<run>/checkpoints/step-<n>-e<epoch>/state.json
+runs/<run>/checkpoints/step-<n>-e<epoch>/manifest.json
+runs/<run>/results/<name>.json
+runs/<run>/metrics/
 ```
+
+The checksums form a chain. LATEST names the checksum of each checkpoint it lists, which is the SHA-256 of that checkpoint's manifest, and the manifest names the SHA-256 of each of its three files. A checkpoint is used only after every link has been verified.
+
+The epoch is a counter kept in the baton that rises with every claim and every takeover. It is part of the folder name, so two sessions never write the same folder. It is also recorded in LATEST: a takeover raises it there, and a publish from a session of a lower epoch is refused. A session that was taken over therefore cannot publish a checkpoint over the new holder's.
+
+`results/` holds the result records of evaluations of this run. Retention keeps every checkpoint one of them names (FR-RLY-04). `config.json` is the run's resolved config, hash and seed, and `metrics/` its training metrics.
 
 ### Storage interface
 
@@ -366,10 +376,12 @@ Every read and write of the checkpoint store goes through these five operations,
 | Operation | Meaning |
 | --- | --- |
 | Put | Write an object under a temporary name, verify its checksum, then make it visible. |
-| Get | Read an object and verify it against its manifest checksum. |
+| Get | Read an object and verify it against the checksum the caller expects: the one LATEST gives for a manifest, or the one a manifest gives for a file. The baton, the run log and LATEST are small objects that change; they are read together with their version instead. |
 | List | List the objects under a prefix. |
 | Delete | Remove an object. Used only by checkpoint retention. |
-| Conditional put | Write only if the object's version is the one the caller last read. Used for the baton. |
+| Conditional put | Write only if the object's version is the one the caller last read, or only if the object does not exist yet. Used for the baton, for LATEST, and to add a line to the run log. |
+
+A version is an opaque token that a caller may only compare and hand back. A backend may refuse a conditional put although the object did not change, so a caller that is refused reads the object again and decides from its content. A backend also states whether its conditional put is atomic; where it is not, a claim is confirmed by reading it back (FR-RLY-06).
 
 ### Commands
 
