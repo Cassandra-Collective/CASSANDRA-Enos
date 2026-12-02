@@ -259,9 +259,35 @@ class RelayConfig:
     # Verified checkpoints kept besides those a gate result was measured on
     # (FR-RLY-04; the SRS proposes two).
     retain_checkpoints: int = unhashed(2)
+    # A checkpoint is written this often, and at the end of each segment
+    # (FR-RLY-02 asks for 20 to 30 minutes).
+    checkpoint_interval_minutes: float = unhashed(25.0)
+    # A baton whose heartbeat is older than this many checkpoint intervals is
+    # stale (FR-RLY-07; the SRS proposes three).
+    stale_after_intervals: int = unhashed(3)
+    # On a store without an atomic conditional write, a claim is confirmed by
+    # reading the baton back after this long (FR-RLY-06).
+    claim_confirm_seconds: float = unhashed(15.0)
 
     def __post_init__(self) -> None:
         _require(self.retain_checkpoints >= 1, "relay.retain_checkpoints must be at least 1")
+        _require(
+            self.checkpoint_interval_minutes > 0.0,
+            "relay.checkpoint_interval_minutes must be positive",
+        )
+        _require(self.stale_after_intervals >= 1, "relay.stale_after_intervals must be at least 1")
+        _require(
+            self.claim_confirm_seconds >= 0.0, "relay.claim_confirm_seconds must not be negative"
+        )
+
+    @property
+    def checkpoint_interval_seconds(self) -> float:
+        return self.checkpoint_interval_minutes * 60.0
+
+    @property
+    def stale_after_seconds(self) -> float:
+        """How old a heartbeat may be before the baton is stale."""
+        return self.stale_after_intervals * self.checkpoint_interval_seconds
 
 
 def _coerce(section: str, name: str, expected: type, value: Any) -> Any:

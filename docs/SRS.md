@@ -208,17 +208,17 @@ A session that dies leaves the baton held. The baton turns stale when its heartb
 | ID | Requirement | Priority | Verified by |
 | --- | --- | --- | --- |
 | FR-RLY-01 | A checkpoint shall contain model weights, optimizer state, schedule step, data cursor, random-number state, config hash and code commit. | Must | Test |
-| FR-RLY-02 | A checkpoint shall be written every 20–30 minutes, at an interval set in the config, and at the end of each segment. | Must | Demo |
+| FR-RLY-02 | A checkpoint shall be written every 20–30 minutes, at an interval set in the config (25 minutes by default), and at the end of each segment. | Must | Demo |
 | FR-RLY-03 | A checkpoint write shall be atomic: uploaded under a temporary name, verified by checksum, and only then marked as the latest. | Must | Test |
 | FR-RLY-04 | The store shall keep the last two verified checkpoints of a run **(proposed)** and every checkpoint a gate result was measured on, which is every checkpoint named by a result record in the store. If a record cannot be read, nothing shall be deleted. | Must | Test |
-| FR-RLY-05 | Each run shall have a baton file that names the holder, the claim time and the last heartbeat. Training shall refuse to start for an account that does not hold the baton. | Must | Test |
-| FR-RLY-06 | When two accounts claim at once, at most one claim shall succeed. Where the backend cannot guarantee this, the claim shall be confirmed by reading the baton back after a delay, and the limit shall be documented. | Must | Test |
+| FR-RLY-05 | Each run shall have a baton file that names the holder, the claim time and the last heartbeat. Training shall refuse to start for an account that does not hold the baton. A run's first claim fixes its config hash, seed and number of steps in the baton, and a claim that brings others shall be refused. | Must | Test |
+| FR-RLY-06 | When two accounts claim at once, at most one claim shall succeed. Where the backend cannot guarantee this, the claim shall be confirmed by reading the baton back after a delay (15 seconds by default), and the limit shall be documented. | Must | Test |
 | FR-RLY-07 | The holder shall refresh the heartbeat with every checkpoint. A baton whose heartbeat is older than three checkpoint intervals **(proposed)** is stale. | Must | Test |
-| FR-RLY-08 | A stale baton shall change hands only by an explicit takeover command from another member, never automatically. Each takeover shall be recorded in the run log. | Must | Test |
+| FR-RLY-08 | A held baton shall change hands only by an explicit takeover command, never automatically: from another member only when the baton is stale, and from the holder's own account in a new session at any time. Each takeover shall be recorded in the run log. | Must | Test |
 | FR-RLY-09 | On resume the system shall verify the checkpoint's checksum and compare its config hash and code commit with the local ones. On a mismatch it shall refuse to train and release the baton. | Must | Test |
 | FR-RLY-10 | If the latest checkpoint fails verification, the system shall fall back to the previous verified checkpoint and record the fallback. If no retained checkpoint passes verification, it shall refuse to train and never start the run again from nothing. | Must | Test |
 | FR-RLY-11 | The system shall refuse to resume a run on a GPU whose precision mode differs from the run's, unless the run's config allows it. A T4 segment in fp16 is then never mixed into a bf16 run by accident. | Must | Test |
-| FR-RLY-12 | Each segment shall append one line to the run log: account label, GPU type, start and end step, tokens per second, compute units used, start and end time, and the reason it stopped. | Must | Inspection |
+| FR-RLY-12 | Each segment shall append one line to the run log: account label, GPU type, start and end step, tokens per second, compute units used, start and end time, and the reason it stopped. Compute units are the account's burn rate, which every segment shall be given, times the hours from claiming the baton to releasing it. The line of a segment whose session died shall be written by the next holder, ending at that session's last published checkpoint and last heartbeat, and marked as a lost session. | Must | Inspection |
 | FR-RLY-13 | All access to checkpoints, the baton and the run log shall go through one storage interface. The team's backend is a private Hugging Face repository (OI-2, resolved); a local-folder backend serves tests. | Must | Inspection |
 | FR-RLY-14 | A segment shall stop itself before the Colab session limit, on a time budget set at its start that leaves room to upload the final checkpoint. | Should | Demo |
 | FR-RLY-15 | When the schedule's last step is reached, the run shall be marked complete and its baton closed. A completed run cannot be claimed. | Must | Test |
@@ -325,7 +325,7 @@ The suite that judges the behaviour set is written apart from it and checked aga
 | NFR-12 | Ease of a relay turn | Taking a turn shall need one notebook and one command that claims, resumes, trains, saves and releases, with no manual file handling. | Must | Demo |
 | NFR-13 | Observability | During a segment the member shall see step, loss, tokens per second, memory, time to the next checkpoint and time left in the budget. | Should | Demo |
 | NFR-14 | Testability | The repository shall carry automated tests that run on a CPU with a tiny model in under ten minutes **(proposed)**, covering checkpoint round-trip, cursor resume, baton rules, config hashing and the release guard. They shall run on every change to the main branch. | Must | Test |
-| NFR-15 | Accounting | Compute units and L4-hours shall be summed per run, per gate and per account from the run log. | Must | Test |
+| NFR-15 | Accounting | Compute units and L4-hours shall be summed per run, per gate and per account from the run log. L4-hours are hours on L4 cards only; hours on other GPU types are summed by type and not converted. A sum shall state how many lost sessions it contains, because their cost is a lower bound. | Must | Test |
 | NFR-16 | Honest reporting | Every published result shall state the GPU type, hours, tokens, seeds and what was not tested. | Must | Inspection |
 | NFR-17 | Dependencies | Dependencies shall be pinned in a lock file. Python is 3.12 and PyTorch is pinned to 2.10.0 (OI-10, resolved). | Must | Inspection |
 | NFR-18 | Code quality | Code shall pass a formatter, a linter and a type checker on every change **(proposed)**. | Should | Test |
@@ -341,8 +341,8 @@ The field lists, the layout and the command names in this section are proposals 
 | Config | Model, data, tokenizer hash, optimizer, schedule, relay and evaluation settings; canonical hash | Team | Repository |
 | Checkpoint | Weights; optimizer state; a state file with step, data cursor, random-number state, config hash and code commit; a manifest with the SHA-256 and size of each file. The SHA-256 of the manifest is the checkpoint's checksum, the value a result record names | Trainer | Checkpoint store |
 | LATEST | Run, epoch, and the verified checkpoints, newest first, each with its step, folder and checksum | Relay layer | Checkpoint store |
-| Baton | Run, state (free, held, complete), holder label, claim time, heartbeat time, last checkpoint step, version counter | Relay layer | Checkpoint store |
-| Run log | One line per segment: account label, GPU type, start and end step, tokens per second, compute units, start and end time, stop reason, takeover and fallback flags | Relay layer | Checkpoint store, copied to the repository at each gate |
+| Baton | Run, state (free, held, complete), epoch, the run's config hash, seed and number of steps, and the holder's open segment: account label, session, claim time, heartbeat time, last checkpoint step, GPU type, burn rate and overrides. Also the segments still waiting for their run-log line | Relay layer | Checkpoint store |
+| Run log | One line per segment, identified by its epoch and session: account label, GPU type, precision, start and end step, tokens, tokens per second, burn rate, seconds, compute units, start and end time, stop reason, takeover and fallback flags, gate, config hash, seed, code commit, PyTorch version and overrides | Relay layer | Checkpoint store, copied to the repository at each gate |
 | Benchmark log | One line per benchmark run, with the fields of FR-BEN-04 | Benchmark | Repository |
 | Pass line | Gate, metric, threshold, direction of comparison, and the grading method where one applies | Team | Repository |
 | Result record | The fields of FR-EVL-06 | Evaluation | Repository |
@@ -365,7 +365,7 @@ runs/<run>/metrics/
 
 The checksums form a chain. LATEST names the checksum of each checkpoint it lists, which is the SHA-256 of that checkpoint's manifest, and the manifest names the SHA-256 of each of its three files. A checkpoint is used only after every link has been verified.
 
-The epoch is a counter kept in the baton that rises with every claim and every takeover. It is part of the folder name, so two sessions never write the same folder. It is also recorded in LATEST: a takeover raises it there, and a publish from a session of a lower epoch is refused. A session that was taken over therefore cannot publish a checkpoint over the new holder's.
+The epoch is a counter kept in the baton that rises with every claim and every takeover. It is part of the folder name, so two sessions never write the same folder. It is also recorded in LATEST: every claim and every takeover raises it there, and a publish from a session of a lower epoch is refused. A session that was taken over, or that released the baton, therefore cannot publish a checkpoint over the new holder's.
 
 `results/` holds the result records of evaluations of this run. Retention keeps every checkpoint one of them names (FR-RLY-04). `config.json` is the run's resolved config, hash and seed, and `metrics/` its training metrics.
 
@@ -381,7 +381,7 @@ Every read and write of the checkpoint store goes through these five operations,
 | Delete | Remove an object. Used only by checkpoint retention. |
 | Conditional put | Write only if the object's version is the one the caller last read, or only if the object does not exist yet. Used for the baton, for LATEST, and to add a line to the run log. |
 
-A version is an opaque token that a caller may only compare and hand back. A backend may refuse a conditional put although the object did not change, so a caller that is refused reads the object again and decides from its content. A backend also states whether its conditional put is atomic; where it is not, a claim is confirmed by reading it back (FR-RLY-06).
+A version is an opaque token that a caller may only compare and hand back. A backend may refuse a conditional put although the object did not change, so a caller that is refused reads the object again and decides from its content. A backend also states whether its conditional put is atomic; where it is not, a claim is confirmed by reading it back (FR-RLY-06). The limit of reading back: if another session's whole claim, its own read-back included, falls between one session's check and its write, or if the store takes longer than the delay to show a write, both sessions are told they hold the baton. The store then names one of them, and the other is stopped the next time it checks the baton, which it does before training and before every checkpoint.
 
 ### Commands
 

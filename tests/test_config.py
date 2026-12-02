@@ -88,6 +88,9 @@ def test_the_split_of_hashed_and_unhashed_fields_is_the_agreed_one() -> None:
         "eval.val_batch_size",
         "log.log_interval",
         "relay.retain_checkpoints",
+        "relay.checkpoint_interval_minutes",
+        "relay.stale_after_intervals",
+        "relay.claim_confirm_seconds",
     }
 
 

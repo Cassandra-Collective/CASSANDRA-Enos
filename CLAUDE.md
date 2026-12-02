@@ -113,6 +113,12 @@ The job is to make them runnable and to say exactly how to run them.
 | `eval` in milestone 4 | Validation loss only, through a read-only view of the store that can write nothing but result records |
 | Checkpoint folders | Named `step-<n>-e<epoch>`, so a session that was taken over can never write into the new holder's folder |
 | Where milestone 4 is built | On the branch `milestone-4-relay` with one pull request, so CI gives the Linux result of each piece. The owner merges at the end of the milestone |
+| Claim read-back (FR-RLY-06) | On a store without an atomic conditional write a claim or takeover is confirmed by reading the baton back after `relay.claim_confirm_seconds`, 15 by default |
+| Checkpoint interval (FR-RLY-02) | 25 minutes by default, so a baton is stale after 75 |
+| Burn rate (FR-RLY-12) | Required for every segment, as for the benchmark. 0 on a CPU |
+| A segment's hours | From claiming the baton to releasing it, so fetching and uploading checkpoints are counted. Tokens per second stays the trainer's own figure. A lost session is counted to its last heartbeat and flagged, and its end step is the last checkpoint it published |
+| Epoch in LATEST | Raised by every claim, not only by a takeover |
+| Run identity (FR-RLY-05) | The baton fixes the run's config hash, seed and total steps at the first claim. A claim that brings others is refused |
 | Local-folder backend | Two modes: one with an atomic conditional write, one without, as a shared mounted Drive behaves, so the read-back claim of FR-RLY-06 is tested |
 | Relay test in CI | A four-segment relay on a CPU in fp32 must be bit-identical to an uninterrupted run, and the five-seed comparison of the real test also runs, with the tiny model |
 | Checkpoint writing | The safetensors library writes the tensors straight to files, with no serialised copy in memory (measured: 1 MiB extra for 256 MiB). Each file is then hashed by reading it back in chunks. The trainer's snapshot is the one copy of the state in host memory |
@@ -137,7 +143,8 @@ owner's review:
    write, chained checksums, retention, fallback. **Built**, on the branch
    `milestone-4-relay`; see
    `docs/implementations/2026-12-02-relay-storage-and-checkpoints.md`.
-2. The baton, the run log and accounting.
+2. The baton, the run log and accounting. **Built**, on the same branch; see
+   `docs/implementations/2026-12-02-relay-baton-and-run-log.md`.
 3. `enos train`, `enos relay`, `enos eval`, the resume checks and the relay
    acceptance test on a CPU in CI.
 4. The relay notebook and the written steps for the real acceptance test on
@@ -161,6 +168,11 @@ Notes for whoever builds it:
 - The trainer hands a `Snapshot` to a checkpoint hook and restores from one.
   `relay/checkpoint.py` publishes a snapshot to the store and loads one back,
   with fallback. The hook that joins the two, under the baton, is piece 3.
+- Run-log lines reach the log only through the baton: `release` puts the
+  finished line into the baton and `settle` writes it. Do not append to the
+  run log from a holder. After a fallback, pass the rejected checksums as
+  `drop` to the next publish and call `amend_segment` with the real start
+  step; piece 3 must test both.
 - `prepare_run` reports when the uncommitted-code or memory override was
   used. FR-TRN-06 and FR-MOD-09 require both to be written to the run log.
 - Time, the device and storage are injected everywhere, so heartbeat ages,
@@ -205,7 +217,8 @@ src/cassandra_enos/
   trainer.py          the one trainer
   run.py              everything checked before a run may start
   state.py            tensors and JSON for checkpoints, no pickle
-  relay/              storage interface, local-folder backend, checkpoints in the store
+  relay/              storage interface, local-folder backend, checkpoints in the store,
+                      baton, run log, accounting
   eval/               validation loss, pass lines, result records
   bench.py            the G0 benchmark: a batch-size sweep driving the trainer
   accounts.py         account labels; an email address is refused
