@@ -67,6 +67,8 @@ class RunResult:
     config_hash: str
     code_commit: str
     eval_precision: str
+    # The device its validation loss was measured on.
+    eval_gpu_type: str
     # Of the segments that trained at least one step.
     gpu_types: tuple[str, ...]
     accounts: tuple[str, ...]
@@ -79,6 +81,7 @@ class AcceptanceRecord:
     config_hash: str
     code_commit: str
     eval_precision: str
+    eval_gpu_type: str
     # The uninterrupted runs, one per seed.
     seeds: tuple[RunResult, ...]
     # Highest final validation loss among the seeds minus the lowest.
@@ -113,6 +116,16 @@ class AcceptanceRecord:
             and self.on_gpus
             and len(set(self.mixed.gpu_types)) >= 2
         )
+
+    @property
+    def repeat_exceeds_tolerance(self) -> bool:
+        """Whether one seed run twice differs by more than five seeds do.
+
+        If it does, the comparison cannot tell a broken relay from ordinary
+        run-to-run noise, and neither a pass nor a fail of the relay means
+        much. It is reported and not judged.
+        """
+        return self.repeat_difference is not None and self.repeat_difference > self.tolerance
 
     def to_json(self) -> str:
         return json.dumps(asdict(self), sort_keys=True, indent=1, allow_nan=False) + "\n"
@@ -190,6 +203,7 @@ def collect(storage: Storage, run: str) -> RunResult:
             f"run {run!r} was trained on more than one code commit",
         ),
         eval_precision=str(record.get("eval_precision", "")),
+        eval_gpu_type=str(record.get("eval_gpu_type", "")),
         gpu_types=tuple(sorted({line.gpu_type for line in trained})),
         accounts=tuple(sorted({line.account for line in trained})),
         training_segments=len(trained),
@@ -222,6 +236,10 @@ def build_acceptance_record(
     code_commit = _one({item.code_commit for item in runs}, "the runs used different code")
     precision = _one(
         {item.eval_precision for item in runs}, "the runs were evaluated in different precisions"
+    )
+    eval_gpu = _one(
+        {item.eval_gpu_type for item in runs},
+        "the runs were evaluated on different devices; evaluate them all on one GPU type",
     )
     if len({item.seed for item in seeds}) != len(seeds) or len(seeds) != REQUIRED_SEEDS:
         raise AcceptanceError(
@@ -260,6 +278,7 @@ def build_acceptance_record(
         config_hash=config_hash,
         code_commit=code_commit,
         eval_precision=precision,
+        eval_gpu_type=eval_gpu,
         seeds=tuple(sorted(seeds, key=lambda item: item.seed)),
         tolerance=tolerance,
         relay=relay,

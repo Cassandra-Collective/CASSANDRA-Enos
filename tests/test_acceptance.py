@@ -31,7 +31,7 @@ from cassandra_enos.relay.resume import (
 )
 from cassandra_enos.relay.runlog import SegmentRecord, build_segment_record
 
-from .conftest import git
+from .conftest import REPO, git
 
 IDENTITY = RunIdentity(config_hash="c" * 64, seed=0, total_steps=100)
 HERE = CodeState(commit="b" * 40, dirty=False)
@@ -98,6 +98,16 @@ def test_the_commit_check_compares_the_code_that_affects_results() -> None:
 def test_the_pytorch_version_must_be_the_one_the_run_started_on() -> None:
     assert check_torch_version(None, "2.10.0", allow=False) == (), "the run's first segment"
     assert check_torch_version("2.10.0", "2.10.0", allow=False) == ()
+    # Only the release counts. Two runtimes with the same release and another
+    # build of it can relay, as the installer already treats them as equal.
+    for started, now in (
+        ("2.10.0+cu126", "2.10.0+cu128"),
+        ("2.10.0+cu126", "2.10.0"),
+        ("2.10.0+cpu", "2.10.0+cu126"),
+    ):
+        assert check_torch_version(started, now, allow=False) == ()
+    with pytest.raises(ResumeRefusedError, match=r"2\.10\.0\+cu126.*2\.11\.0\+cu126"):
+        check_torch_version("2.10.0+cu126", "2.11.0+cu126", allow=False)
     with pytest.raises(ResumeRefusedError, match=r"started on PyTorch 2\.10\.0.*has 2\.11\.0"):
         check_torch_version("2.10.0", "2.11.0", allow=False)
     assert check_torch_version("2.10.0", "2.11.0", allow=True) == ("torch_version 2.10.0->2.11.0",)
@@ -164,6 +174,7 @@ def run(name: str, seed: int, loss: float, **changes: Any) -> RunResult:
         "config_hash": "c" * 64,
         "code_commit": "a" * 40,
         "eval_precision": "bf16",
+        "eval_gpu_type": "L4",
         "gpu_types": ("L4",),
         "accounts": ("member-a",),
         "training_segments": 1,
@@ -244,6 +255,22 @@ def test_what_lets_a_gate_run_start() -> None:
     assert not record(relay=relay(3.310, gpu_types=("cpu",))).on_gpus
 
 
+def test_the_record_says_when_the_comparison_cannot_tell_noise_from_a_fault() -> None:
+    """One seed twice differing by more than five seeds do. Reported, not judged."""
+    assert not record().repeat_exceeds_tolerance
+    assert not record(repeat=None).repeat_exceeds_tolerance
+    noisy = record(repeat=run("accept-repeat", 0, 3.300 + 0.031))
+    assert noisy.repeat_exceeds_tolerance
+    assert noisy.satisfies_gate_guard, "the owner chose to report the repeat, not to judge it"
+    assert (record().eval_gpu_type, record().eval_precision) == ("L4", "bf16")
+
+
+def test_every_acceptance_record_committed_to_the_repository_can_be_read() -> None:
+    """A bad paste must fail here, not at the start of a gate run."""
+    for path in sorted((REPO / ACCEPTANCE_DIR).glob("*.json")):
+        AcceptanceRecord.from_json(path.read_text(encoding="utf-8"))
+
+
 def test_a_record_survives_a_round_trip() -> None:
     for original in (record(), record(mixed=None, repeat=None, not_tested=("the T4",))):
         assert AcceptanceRecord.from_json(original.to_json()) == original
@@ -266,6 +293,7 @@ def test_a_record_survives_a_round_trip() -> None:
         ({"relay": relay(3.31, config_hash="d" * 64)}, "different configs"),
         ({"relay": relay(3.31, code_commit="e" * 40)}, "different code"),
         ({"relay": relay(3.31, eval_precision="fp16")}, "different precisions"),
+        ({"relay": relay(3.31, eval_gpu_type="A100")}, "evaluate them all on one GPU type"),
     ],
     ids=[
         "four-seeds",
@@ -278,6 +306,7 @@ def test_a_record_survives_a_round_trip() -> None:
         "config",
         "code",
         "precision",
+        "evaluated-on-two-gpus",
     ],
 )
 def test_runs_that_cannot_be_compared_are_refused(changes: dict[str, Any], message: str) -> None:

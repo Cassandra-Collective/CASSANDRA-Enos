@@ -596,6 +596,7 @@ def accepted(run: str, seed: int, loss: float, **changes: Any) -> RunResult:
         # The commit the turn fixture trains on.
         "code_commit": CLEAN_CODE.commit,
         "eval_precision": "bf16",
+        "eval_gpu_type": "L4",
         "gpu_types": ("L4",),
         "accounts": ("member-a",),
         "training_segments": 1,

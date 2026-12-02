@@ -5,6 +5,7 @@ that the notebooks are well formed and carry no output, that every command
 they run exists, and that the install script's decisions are right.
 """
 
+import argparse
 import importlib.util
 import json
 import re
@@ -18,6 +19,9 @@ from typing import Any
 import pytest
 
 from cassandra_enos import cli
+from cassandra_enos.config import Config
+from cassandra_enos.device import DeviceInfo, PrecisionMismatchError, resolve_precision
+from cassandra_enos.model import estimate_training_memory
 
 from .conftest import REPO
 
@@ -29,7 +33,20 @@ VARIABLES = {
     "BURN_RATE": "1.71",
     "REVISION": "main",
     "REPOSITORY": REPOSITORY_URL,
+    "HOURS": "3",
+    "CONFIG": "g1",
+    "SEED": "0",
+    "RUN": "g1-seed0",
+    "STORE": "/content/enos-store",
+    "TAKEOVER_FLAG": "--takeover",
+    # A sample, not the notebook's own value: that one is read from the notebook.
+    "SEGMENT_STEPS": "250",
+    "RECORD_DIR": "/content/relay_acceptance",
+    "MIXED_ARG": "--mixed accept-mixed",
 }
+TURN = REPO / "notebooks" / "relay_turn.ipynb"
+ACCEPTANCE = REPO / "notebooks" / "relay_acceptance.ipynb"
+SEED_RUNS = [f"accept-seed{seed}" for seed in range(5)]
 
 
 def load_install_script() -> ModuleType:
@@ -110,8 +127,10 @@ def test_the_install_script_dry_run_prints_its_commands() -> None:
 # The notebooks
 
 
-def test_there_is_a_benchmark_notebook() -> None:
+def test_the_notebooks_exist() -> None:
     assert REPO / "notebooks" / "g0_benchmark.ipynb" in NOTEBOOKS
+    assert TURN in NOTEBOOKS
+    assert ACCEPTANCE in NOTEBOOKS
 
 
 @pytest.mark.parametrize("notebook", NOTEBOOKS, ids=lambda path: path.name)
@@ -155,6 +174,145 @@ def test_a_notebook_holds_no_credential_and_no_email_address(notebook: Path) -> 
     text = notebook.read_text(encoding="utf-8")
     assert not re.search(r"[\w.+-]+@[\w-]+\.[\w.]+", text), "no email address"
     assert not re.search(r"(hf|ghp|gho|github_pat)_[A-Za-z0-9_]{20,}", text), "no token"
+
+
+def enos_commands(notebook: Path) -> list[argparse.Namespace]:
+    """Every ``!enos`` line of a notebook, parsed by the real command line."""
+    parser = cli.build_parser()
+    parsed = []
+    for line in code_lines(notebook):
+        if line.startswith("!enos "):
+            filled = re.sub(r"\{(\w+)\}", lambda match: VARIABLES[match.group(1)], line[1:])
+            parsed.append(parser.parse_args(shlex.split(filled)[1:]))
+    return parsed
+
+
+def code_cells(notebook: Path) -> list[list[str]]:
+    cells = json.loads(notebook.read_text(encoding="utf-8"))["cells"]
+    return [
+        [line.rstrip("\n") for line in cell["source"]]
+        for cell in cells
+        if cell["cell_type"] == "code"
+    ]
+
+
+# The relay notebooks (NFR-12, FR-RLY-16, FR-RLY-17)
+
+
+def test_the_turn_notebook_takes_one_turn_with_one_command() -> None:
+    """NFR-12: one notebook, one command."""
+    commands = enos_commands(TURN)
+    trains = [command for command in commands if command.command == "train"]
+    assert len(trains) == 1
+    (train,) = trains
+    assert (train.config, train.seed, train.run) == ("g1", 0, "g1-seed0")
+    assert (train.account, train.burn_rate, train.hours) == ("member-a", 1.71, 3.0)
+    assert train.takeover, "the takeover setting reaches the command"
+    assert not train.allow_dirty, "a notebook never overrides a check"
+    assert not train.allow_code_change
+    assert not train.allow_torch_change
+    assert not train.resume_after_non_finite
+    # Everything else the notebook runs only looks.
+    assert {(c.command, getattr(c, "relay_command", None)) for c in commands} == {
+        ("train", None),
+        ("relay", "status"),
+    }
+
+
+def test_the_turn_notebook_names_the_store_once_for_every_command() -> None:
+    lines = code_lines(TURN)
+    assert "%env ENOS_STORE={STORE}" in lines
+    assert not any("--store" in line for line in lines)
+    assert lines.index("%env ENOS_STORE={STORE}") < next(
+        index for index, line in enumerate(lines) if line.startswith("!enos train")
+    )
+    # A turn refuses uncommitted code, so the notebook shows the checkout's state first.
+    assert "!git status --porcelain" in lines
+    assert 'TAKEOVER_FLAG = "--takeover" if TAKEOVER else ""' in lines
+    assert 'RUN = f"{CONFIG}-seed{SEED}"' in lines
+
+
+def test_the_acceptance_notebook_trains_the_runs_the_test_is_made_of() -> None:
+    """Five seeds, the same seed again, a relay and a mixed relay (FR-RLY-16, 17)."""
+    trains = [c for c in enos_commands(ACCEPTANCE) if c.command == "train"]
+    assert all(c.config == "accept" for c in trains)
+    assert all(not (c.takeover or c.allow_dirty or c.allow_code_change) for c in trains)
+    by_run = {c.run: c for c in trains}
+    assert list(by_run) == [*SEED_RUNS, "accept-repeat", "accept-relay", "accept-mixed"]
+    assert [by_run[run].seed for run in SEED_RUNS] == [0, 1, 2, 3, 4]
+    assert all(by_run[run].seed == 0 for run in ("accept-repeat", "accept-relay", "accept-mixed"))
+    # The uninterrupted runs have no step limit; a relay segment is a quarter of the run.
+    assert all(by_run[run].max_steps is None for run in (*SEED_RUNS, "accept-repeat"))
+    assert by_run["accept-relay"].max_steps == by_run["accept-mixed"].max_steps == 250
+    # The notebook's own value is a quarter of the config's steps. Whoever changes
+    # one must change the other in the same commit.
+    (setting,) = [line for line in code_lines(ACCEPTANCE) if line.startswith("SEGMENT_STEPS =")]
+    assert 4 * int(setting.split("=")[1]) == Config.named("accept").train.total_steps
+
+
+def test_the_acceptance_notebook_evaluates_and_compares_exactly_those_runs() -> None:
+    commands = enos_commands(ACCEPTANCE)
+    evaluated = {c.run: c.seed for c in commands if c.command == "eval"}
+    trained = {c.run: c.seed for c in commands if c.command == "train"}
+    assert evaluated == trained, "every run is evaluated, with its own seed"
+
+    (accept,) = [c for c in commands if getattr(c, "relay_command", None) == "accept"]
+    assert accept.seeds == SEED_RUNS
+    assert (accept.relay, accept.mixed, accept.repeat) == (
+        "accept-relay",
+        "accept-mixed",
+        "accept-repeat",
+    )
+    # The record is written outside the checkout, which must stay clean.
+    assert accept.out_dir == "/content/relay_acceptance"
+    lines = code_lines(ACCEPTANCE)
+    assert 'MIXED_ARG = "" if REHEARSAL else "--mixed accept-mixed"' in lines
+
+
+def test_each_part_of_the_acceptance_notebook_refuses_to_run_as_another_part() -> None:
+    """A member on the relay part must not be able to start the six seed runs."""
+    guarded = {}
+    for cell in code_cells(ACCEPTANCE):
+        if any(
+            line.startswith(("!enos train", "!enos eval", "!enos relay accept")) for line in cell
+        ):
+            match = re.fullmatch(r'assert PART == "(\w+)", ".*"', cell[0])
+            assert match, f"a cell that changes the store starts with its guard: {cell[0]}"
+            guarded[match.group(1)] = cell
+    assert list(guarded) == ["seeds", "relay", "mixed", "compare"]
+    assert sum(line.startswith("!enos train") for line in guarded["seeds"]) == 6
+    assert sum(line.startswith("!enos train") for line in guarded["relay"]) == 1
+    assert sum(line.startswith("!enos train") for line in guarded["mixed"]) == 1
+    assert not any(line.startswith("!enos train") for line in guarded["compare"])
+
+
+def test_the_acceptance_notebook_needs_one_full_commit_for_every_run() -> None:
+    """A branch that moves during the test would make the comparison refuse."""
+    lines = code_lines(ACCEPTANCE)
+    assert 'REVISION = ""' in lines
+    assert any("len(REVISION) == 40" in line for line in lines)
+    assert "!git checkout" not in "\n".join(lines) or "{REVISION}" in "\n".join(lines)
+
+
+def test_the_acceptance_config_is_ready_and_fits_what_the_test_needs() -> None:
+    config = Config.named("accept")
+    config.require_ready()
+    assert config.meta.gate == "", "the acceptance test is what lets gate runs start"
+    assert (config.model.depth, config.model.width, config.model.context_length) == (12, 768, 1024)
+    assert config.model == Config.named("bench").model, "the benchmark model"
+    # An L4 and an A100 train the same config: bf16, and no mixing of precisions.
+    assert (config.train.precision, config.train.allow_mixed_precision) == ("bf16", False)
+    assert config.train.total_steps % 4 == 0
+    assert config.eval.val_interval > 0
+    assert config.train.total_steps % config.eval.val_interval == 0
+    # Checkpoints are written during a run of about ten minutes, not only at its end.
+    assert config.relay.checkpoint_interval_minutes <= 5
+
+    memory = estimate_training_memory(config, "bf16")
+    assert memory.total < 22.5e9, "the uncalibrated estimate is within an L4"
+    t4 = DeviceInfo("cuda", "Tesla T4", "T4", 15 * 10**9, ("fp16", "fp32"))
+    with pytest.raises(PrecisionMismatchError):
+        resolve_precision("bf16", t4, allow_mixed=config.train.allow_mixed_precision)
 
 
 def test_the_benchmark_notebook_runs_both_passes() -> None:

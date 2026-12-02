@@ -485,6 +485,13 @@ def _relay_accept(args: argparse.Namespace) -> int:
         print("mixed      not run")
     if record.repeat_difference is not None:
         print(f"repeat     differs by {record.repeat_difference:.6f} (reported, not judged)")
+    if record.repeat_exceeds_tolerance:
+        print(
+            "WARNING    the same seed run twice differs by more than the five seeds do. The "
+            "comparison cannot tell a broken relay from run-to-run noise. Tell the team "
+            "before reading the relay's result either way."
+        )
+    print(f"evaluated  on {record.eval_gpu_type} in {record.eval_precision}")
     print(f"wrote      {path}")
     if record.satisfies_gate_guard:
         print(f"This record lets gate runs start once it is committed under {ACCEPTANCE_DIR}/.")
@@ -518,6 +525,7 @@ def _eval_val_loss(args: argparse.Namespace) -> int:
         cache_dir=Path(args.cache_dir),
         scratch=Path(args.scratch_dir) / "eval",
         allow_dirty=args.allow_dirty,
+        allow_code_change=args.allow_code_change,
         pass_line=pass_line,
         pass_line_commit=pass_line_commit,
         not_tested=tuple(args.not_tested or ()),
@@ -728,6 +736,12 @@ def build_parser() -> argparse.ArgumentParser:
         "--not-tested", action="append", metavar="TEXT", help="what this result does not show"
     )
     val_loss.add_argument("--allow-dirty", action="store_true")
+    val_loss.add_argument(
+        "--allow-code-change",
+        action="store_true",
+        help="evaluate with code that differs from the code the checkpoint was trained on; "
+        "the record says so",
+    )
     store_argument(val_loss)
     val_loss.add_argument("--cache-dir", default=str(DEFAULT_CACHE_DIR))
     val_loss.add_argument("--scratch-dir", default=str(DEFAULT_SCRATCH_DIR))

@@ -95,6 +95,11 @@ also be named once with the `ENOS_STORE` variable. If your session dies,
 `enos train --takeover` takes your own baton back and trains, and
 `enos relay release` frees it without training.
 
+On Colab a turn is taken with `notebooks/relay_turn.ipynb`; see
+[docs/RELAY_TURN.md](docs/RELAY_TURN.md). Before any gate run the team runs
+the relay acceptance test with `notebooks/relay_acceptance.ipynb`; see
+[docs/RELAY_ACCEPTANCE.md](docs/RELAY_ACCEPTANCE.md).
+
 None of this has been run on Colab or against the team's checkpoint store,
 which is not built yet.
 

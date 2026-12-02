@@ -181,7 +181,7 @@ def test_invalid_toml_and_missing_files_are_reported(tmp_path: Path) -> None:
 
 
 def test_the_named_configs_exist() -> None:
-    assert {"tiny", "g1", "g2", "enos"} <= set(named_configs())
+    assert {"tiny", "bench", "accept", "g1", "g2", "enos"} <= set(named_configs())
 
 
 @pytest.mark.parametrize(

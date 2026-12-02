@@ -9,6 +9,7 @@ The record's hours, compute units and GPU types come from the run log
 (FR-EVL-06), not from anything typed in.
 """
 
+from collections.abc import Callable
 from pathlib import Path
 
 from cassandra_enos.clock import Clock, SystemClock
@@ -17,7 +18,7 @@ from cassandra_enos.device import DeviceInfo
 from cassandra_enos.eval.passline import PassLine
 from cassandra_enos.eval.record import ResultRecord, build_result_record
 from cassandra_enos.metrics import ListSink
-from cassandra_enos.provenance import CodeState
+from cassandra_enos.provenance import CodeState, ProvenanceError, paths_differ
 from cassandra_enos.relay.acceptance import VAL_LOSS, result_key
 from cassandra_enos.relay.accounting import run_usage
 from cassandra_enos.relay.checkpoint import load_checkpoint, results_prefix
@@ -42,6 +43,8 @@ def evaluate_val_loss(
     device: DeviceInfo | None = None,
     code: CodeState | None = None,
     allow_dirty: bool = False,
+    allow_code_change: bool = False,
+    code_differs: Callable[[str, str], bool] | None = None,
     pass_line: PassLine | None = None,
     pass_line_commit: str = "",
     not_tested: tuple[str, ...] = (),
@@ -52,6 +55,11 @@ def evaluate_val_loss(
     returned. ``config`` must be the run's config: its hash is compared with
     the checkpoint's. With a ``pass_line`` the record says pass or fail, and
     retention then keeps the checkpoint it was measured on (FR-RLY-04).
+
+    The code that evaluates must be the code that trained: the same commit,
+    or one that differs in nothing under ``src/``, ``pyproject.toml`` or
+    ``uv.lock``. Other code is refused unless ``allow_code_change`` is set,
+    and the record then says so in what it did not test.
 
     Nothing but that one record is written. The model is built from the
     checkpoint and discarded.
@@ -86,6 +94,22 @@ def evaluate_val_loss(
         code=code,
         allow_dirty=allow_dirty,
     )
+    trained_on = str(state["code_commit"])
+    code_changed = False
+    if trained_on != setup.code.commit:
+        try:
+            code_changed = (code_differs or paths_differ)(trained_on, setup.code.commit)
+            why = "the code that affects results differs between them"
+        except ProvenanceError as error:
+            code_changed = True
+            why = f"they could not be compared ({error})"
+        if code_changed and not allow_code_change:
+            raise EvalError(
+                f"the checkpoint was trained on commit {trained_on[:12]}, this checkout is at "
+                f"{setup.code.commit[:12]}, and {why}. Refusing to evaluate. Check out "
+                f"{trained_on[:12]}, or pass the explicit override, which the record states."
+            )
+
     trainer = Trainer(setup, clock=clock, metrics=ListSink())
     trainer.restore(loaded.snapshot)
     result = trainer.validate()
@@ -101,6 +125,11 @@ def evaluate_val_loss(
         )
     if setup.dirty_override:
         notes.append("Evaluated with uncommitted code changes")
+    if code_changed:
+        notes.append(
+            f"Evaluated with code that differs from the code it was trained on "
+            f"({trained_on[:12]} against {setup.code.commit[:12]})"
+        )
     record = build_result_record(
         run=run,
         checkpoint_checksum=loaded.ref.checksum,
@@ -123,6 +152,7 @@ def evaluate_val_loss(
         pass_line_commit=pass_line_commit,
         eval_gpu_type=setup.device.gpu_type,
         eval_precision=setup.precision,
+        eval_code_commit=setup.code.commit,
     )
     view.put(result_key(run, VAL_LOSS, loaded.ref.step), record.to_json().encode("utf-8"))
     return record

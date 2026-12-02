@@ -1,0 +1,60 @@
+# The relay acceptance test (FR-RLY-16, FR-RLY-17): the gate G1 model shape
+# (depth 12, width 768) with the GPT-2 vocabulary, trained on the small
+# synthetic corpus so that nothing is downloaded. It is the benchmark model
+# with a schedule of its own. See docs/RELAY_ACCEPTANCE.md.
+#
+# Nothing here has run on a GPU. The values marked "proposed" are guesses:
+#
+# - total_steps is meant to make one run take about ten minutes on an L4.
+#   Nobody has measured an L4 yet. Measure steps per second in the rehearsal
+#   and set it once, in one commit, before the test starts. It is part of the
+#   config hash, so every run of the test must use the same value.
+# - The corpus is about 97,000 tokens and a step reads 8,192, so the model
+#   sees it about a hundred times. Its loss says nothing about language. The
+#   test only compares runs with each other.
+#
+# bf16 is the run's precision and mixing is not allowed, so an L4 and an A100
+# train exactly this config. A T4 has no native bf16 and is refused.
+#
+# This config names no gate: the acceptance test is what lets gate runs start.
+
+[meta]
+name = "accept"
+description = "Relay acceptance test: the G1 model shape on the synthetic corpus"
+
+[model]
+depth = 12
+context_length = 1024
+
+[tokenizer]
+name = "gpt2"
+vocab_size = 50257
+vocab_hash = "3a4b6223002dad579b85d80ae409ecb3fc2519c7a5e1072261eb26dde9b0b5a0"
+
+[data]
+manifest = "data/synthetic-english/manifest.toml"
+manifest_hash = "77b43180f8eefb7e16ddcd420831cfb56a795489484dd372648c15a5b4ccd841"
+
+[train]
+batch_size = 8
+# Proposed. Four relay segments of 300 steps.
+total_steps = 1200
+precision = "bf16"
+allow_mixed_precision = false
+
+[schedule]
+warmup_steps = 100
+
+[eval]
+val_tokens = 10240
+val_interval = 300
+
+[log]
+log_interval = 50
+
+[relay]
+# Proposed. Short enough that a ten-minute run writes checkpoints during
+# training and not only at its end, so periodic saves, heartbeats and
+# retention all happen on the real store. Each checkpoint is 2.79 GiB: measured
+# on a CPU, where it matched the software's arithmetic.
+checkpoint_interval_minutes = 3.0

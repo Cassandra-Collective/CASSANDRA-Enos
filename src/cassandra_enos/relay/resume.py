@@ -75,9 +75,19 @@ def check_checkpoint(
     return (f"code_change {trained_on[:12]}..{code.commit[:12]}",)
 
 
+def torch_release(version: str) -> str:
+    """A PyTorch version without its build tag: ``2.10.0+cu126`` is ``2.10.0``."""
+    return version.split("+")[0]
+
+
 def check_torch_version(started_with: str | None, now: str, *, allow: bool) -> tuple[str, ...]:
-    """Refuse a PyTorch other than the one the run started on, unless overridden."""
-    if started_with is None or started_with == now:
+    """Refuse a PyTorch release other than the one the run started on, unless overridden.
+
+    Only the release is compared. The build tag differs between runtimes
+    that install the same release, and the installer ignores it too. The
+    full string is still written in every run-log line.
+    """
+    if started_with is None or torch_release(started_with) == torch_release(now):
         return ()
     if not allow:
         raise ResumeRefusedError(

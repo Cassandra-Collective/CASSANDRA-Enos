@@ -77,6 +77,10 @@ select = [
     "RUF", # ruff's own rules
 ]
 
+[tool.ruff.lint.per-file-ignores]
+# A notebook's shell commands are written out in full, one per line.
+"notebooks/*.ipynb" = ["E501"]
+
 [tool.mypy]
 python_version = "3.12"
 strict = true

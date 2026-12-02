@@ -15,6 +15,7 @@ from cassandra_enos.eval.passline import PassLine
 from cassandra_enos.eval.record import ResultRecord
 from cassandra_enos.eval.run_eval import EvalError, evaluate_val_loss
 from cassandra_enos.metrics import ListSink
+from cassandra_enos.provenance import CodeState, ProvenanceError
 from cassandra_enos.relay import turn as turn_module
 from cassandra_enos.relay.acceptance import result_key
 from cassandra_enos.relay.baton import SegmentStart, claim, read_baton, takeover
@@ -79,8 +80,7 @@ def evaluate(storage: Any, tmp_path: Path, config: Config, **changes: Any) -> Re
         cache_dir=tmp_path / "eval-cache",
         scratch=tmp_path / "eval-scratch",
         clock=FakeClock(),
-        code=CLEAN_CODE,
-        **changes,
+        **{"code": CLEAN_CODE, **changes},
     )
 
 
@@ -276,6 +276,48 @@ def test_a_result_says_when_its_checkpoint_or_its_hours_are_not_what_they_seem(
     assert record.checkpoint_step == 6
     assert any("failed verification" in note for note in record.not_tested)
     assert any("1 segment(s) were lost sessions" in note for note in record.not_tested)
+
+
+def test_evaluation_names_its_own_code_and_refuses_code_that_differs(
+    storage: LocalFolderStorage, tmp_path: Path, quick: Config
+) -> None:
+    """The code that measures a loss can change it as much as the code that trains."""
+    turn(storage, tmp_path, quick)
+    other = CodeState(commit="d" * 40, dirty=False)
+
+    same = evaluate(storage, tmp_path, quick)
+    assert (same.code_commit, same.eval_code_commit) == (CLEAN_CODE.commit, CLEAN_CODE.commit)
+
+    # Another commit that changed no code that affects results: a document, say.
+    docs_only = evaluate(storage, tmp_path, quick, code=other, code_differs=lambda old, new: False)
+    assert (docs_only.code_commit, docs_only.eval_code_commit) == (CLEAN_CODE.commit, "d" * 40)
+    assert not any("differs" in note for note in docs_only.not_tested)
+    assert docs_only.value == same.value
+
+    storage.delete(result_key(RUN, "val_loss", 6))
+    with pytest.raises(EvalError, match=r"Refusing to evaluate\. Check out cccccccccccc"):
+        evaluate(storage, tmp_path, quick, code=other, code_differs=lambda old, new: True)
+
+    def unknown(old: str, new: str) -> bool:
+        raise ProvenanceError("bad object cccccccccccc")
+
+    with pytest.raises(EvalError, match="could not be compared"):
+        evaluate(storage, tmp_path, quick, code=other, code_differs=unknown)
+    assert not storage.list_keys(results_prefix(RUN)), "a refusal writes no record"
+
+    allowed = evaluate(
+        storage,
+        tmp_path,
+        quick,
+        code=other,
+        code_differs=lambda old, new: True,
+        allow_code_change=True,
+    )
+    assert allowed.eval_code_commit == "d" * 40
+    assert any(
+        "differs from the code it was trained on (cccccccccccc against dddddddddddd)" in note
+        for note in allowed.not_tested
+    )
 
 
 def test_a_run_that_cannot_be_evaluated_is_refused(

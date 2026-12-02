@@ -130,6 +130,11 @@ The job is to make them runnable and to say exactly how to run them.
 | A run's gate | Recorded by its first segment. A later segment that names another gate is refused, and a gate's pass line judges only a run started for that gate, so `--set meta.gate=` cannot sidestep the gate-run guard. The owner accepted this in FR-RLY-18, and the progress-based guard in FR-TRN-08, on 2 December 2026 |
 | Burn rate on a GPU | Must be greater than zero. Zero is for a CPU only |
 | Which records protect a checkpoint (FR-RLY-04) | Only a result record that carries a pass line |
+| Store for the real acceptance test | The Hugging Face store, after piece 5. The notebooks take any store named by `ENOS_STORE`. A one-account rehearsal on Colab's own disk comes first and does not count as the test |
+| `accept` step count | 1,200, a guess: nobody has measured a GPU. A member sets it once from the rehearsal, with the notebook's `SEGMENT_STEPS`, in one commit before the test |
+| PyTorch build tag | Only the release counts (2.10.0). The build tag (`+cu126`) does not; the full string is still written in every run-log line |
+| Evaluating code (FR-EVL-06) | A result record names the commit that evaluated. Evaluation is refused when the code that affects results differs from the training commit, unless overridden, and the record then says so |
+| Notebooks | `relay_turn.ipynb` for a turn and nothing else; `relay_acceptance.ipynb` for a member's part of the acceptance test |
 | Local-folder backend | Two modes: one with an atomic conditional write, one without, as a shared mounted Drive behaves, so the read-back claim of FR-RLY-06 is tested |
 | Relay test in CI | A four-segment relay on a CPU in fp32 must be bit-identical to an uninterrupted run, and the five-seed comparison of the real test also runs, with the tiny model |
 | Checkpoint writing | The safetensors library writes the tensors straight to files, with no serialised copy in memory (measured: 1 MiB extra for 256 MiB). Each file is then hashed by reading it back in chunks. The trainer's snapshot is the one copy of the state in host memory |
@@ -160,7 +165,9 @@ owner's review:
    acceptance test on a CPU in CI. **Built**, on the same branch; see
    `docs/implementations/2026-12-02-relay-turn-and-commands.md`.
 4. The relay notebook and the written steps for the real acceptance test on
-   Colab, including the mixed-GPU relay.
+   Colab, including the mixed-GPU relay. **Built**, on the same branch; see
+   `docs/implementations/2026-12-02-relay-notebooks-and-colab-steps.md`.
+   Nothing in it has been opened on Colab.
 5. The Hugging Face backend, only after the local backend passes every relay
    test.
 
@@ -172,8 +179,10 @@ Still to ask the owner, when it starts to block:
   storage quota and whether deleted checkpoints keep counting are unconfirmed.
 - What a fresh Colab runtime prints for `torch.__version__`. The 2.10.0 pin is
   unconfirmed against today's Colab.
-- Whether the G0 notebook worked when a member ran it. The `accept` config's
-  step count waits on the G0 numbers.
+- Whether the G0 notebook worked when a member ran it, and what the
+  rehearsal of the acceptance test showed: tokens per second, memory, the
+  GPU's name, whether the stop button stops cleanly, and whether the same
+  seed twice differs by less than five seeds do.
 
 Notes for whoever builds it:
 
@@ -226,11 +235,14 @@ change the pin, edit both groups in `pyproject.toml`, run `uv lock`, and update
 ## Layout
 
 ```
-docs/                 ROADMAP, SRS, diagrams, TRACEABILITY, G0_BENCHMARK
+docs/                 ROADMAP, SRS, diagrams, TRACEABILITY, G0_BENCHMARK, RELAY_TURN,
+                      RELAY_ACCEPTANCE
 docs/implementations/ one document per reviewed piece of work, and its template
-configs/              named configs: tiny (tests), bench (G0), g1, g2, enos (provisional)
-notebooks/            g0_benchmark.ipynb; committed without outputs
-registry/             benchmark_log.jsonl, the shared benchmark log
+configs/              named configs: tiny (tests), bench (G0), accept (the relay
+                      acceptance test), g1, g2, enos (provisional)
+notebooks/            g0_benchmark, relay_turn, relay_acceptance; committed without outputs
+registry/             benchmark_log.jsonl, the shared benchmark log; relay_acceptance/,
+                      the acceptance records the gate-run guard reads
 data/synthetic-english/  the small generated corpus that tests train on
 src/cassandra_enos/
   config.py           schema, TOML loading, canonical hash
