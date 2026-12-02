@@ -189,6 +189,11 @@ Still to ask the owner, when it starts to block:
   member on Colab. Until it has passed, `relay.hub_conditional_write_atomic`
   stays false. Above all: whether two writers at once are refused, the upload
   speed, and whether the 100 GB quota follows a squash quickly enough.
+- Whether the Hub limits commits. A turn makes about eleven per checkpoint,
+  about 130 an hour in the acceptance test, and the Hub publishes no limit.
+  If the rehearsal on the real store shows HTTP 429, ask the owner whether a
+  checkpoint's objects should go into one commit: that needs a way to put
+  several objects at once, beside the five storage operations.
 - What a fresh Colab runtime prints for `torch.__version__`. The 2.10.0 pin is
   unconfirmed against today's Colab.
 - Whether the G0 notebook worked when a member ran it, and what the

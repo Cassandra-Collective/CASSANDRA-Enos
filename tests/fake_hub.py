@@ -2,8 +2,11 @@
 
 It implements the ``Hub`` port of ``cassandra_enos.relay.hub`` the way the
 documentation and the library's source say the real service behaves. Every
-behaviour it has is an assumption about that service. They are listed here,
-and ``enos relay check-store`` reports on each against the real repository:
+behaviour it has is an assumption about that service. They are listed here.
+``enos relay check-store`` tries 1, 4 and 5 on the real repository, and 6
+and 7 when it is asked to squash. It does not try 2, 3, 8 or 9: the store
+does not depend on 8 or 9, and treats any failure under 2 as "read again".
+``docs/CHECKPOINT_STORE.md`` says the same for a member:
 
 1. A commit that names a parent is refused unless the head is that parent.
 2. A commit that names a parent which no longer exists is refused.

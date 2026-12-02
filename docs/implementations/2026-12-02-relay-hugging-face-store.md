@@ -1,6 +1,6 @@
 # Relay piece 5: the Hugging Face checkpoint store
 
-2 December 2026 · FR-RLY-03, 06, 13, NFR-06, NFR-07, OI-2 · milestone 4, piece 5 of 5
+2 December 2026 · FR-RLY-03, 06, 13, NFR-07, OI-2, and towards NFR-06 · milestone 4, piece 5 of 5
 
 **Everything here ran on a laptop CPU, against a stand-in for Hugging Face.**
 No AI session has a token, and none may have one, so nothing in this piece
@@ -56,7 +56,7 @@ source of `huggingface_hub` 2.5.0, the version now locked:
 | `notebooks/relay_turn.ipynb`, `notebooks/relay_acceptance.ipynb` | The store is filled in; the `HF_TOKEN` secret is copied to the environment without being printed; a `check` part |
 | `pyproject.toml`, `uv.lock` | `huggingface-hub` 2.5.0 and what it brings (`hf-xet` 1.8.0 among them) |
 | `tests/fake_hub.py` | New. The stand-in for a Hugging Face repository, with its nine assumptions listed |
-| `tests/test_hf.py`, `tests/test_hub.py`, `tests/test_storecheck.py` | New. 26, 12 and 11 tests |
+| `tests/test_hf.py`, `tests/test_hub.py`, `tests/test_storecheck.py` | New. 29, 12 and 11 tests |
 | `tests/conftest.py` | Forces the client library offline before anything is imported |
 | `tests/test_cli.py`, `tests/test_colab.py`, `tests/test_config.py` | The new commands, the notebooks' token cell and `check` part, the two new settings |
 | `docs/CHECKPOINT_STORE.md` | New. Setting the repository up, reading the report of `check-store`, the quota, what is assumed and what is unknown |
@@ -143,7 +143,8 @@ part of `Storage`: the five operations stay five, and the local backend does
 not have it. `compact_store(storage, say=)` does nothing for a store that is
 not `Reclaimable`. For one that is, it reads the stored bytes, squashes, and
 says what the store held. A failure is said and not raised: the turn is over,
-the baton is free, and the next turn tries again.
+the baton is free, and the next turn tries again. A measurement that fails
+does not stop the squash: the figure is only for the message.
 
 `run_turn` calls it after `release` and `settle`, so a squash never happens
 under the session's own saves. `enos relay compact` calls it by hand.
@@ -186,8 +187,9 @@ if STORE.startswith("hf:"):
 squashes, a large-file threshold and a hook that runs before every commit,
 which a test uses to make the Hub fail or to make another session commit at
 that moment. Each thing it does is an assumption about the real service. The
-nine are listed at the top of the file, and `docs/CHECKPOINT_STORE.md` says
-which line of `check-store` tries which.
+nine are listed at the top of the file, with which of them `check-store`
+tries on the real repository and which nothing tries.
+`docs/CHECKPOINT_STORE.md` says the same for a member.
 
 ## Mathematical / Statistical Details
 
@@ -254,9 +256,11 @@ Decided by the engineer within the working rules, for the owner to review:
 Hugging Face store" under the storage interface is new. Its first and third
 points are the owner's decisions above. Its second, that a conditional put is
 per object and that a write which cannot get through in five minutes is a
-store failure, is the engineer's. NFR-07 now also says the token is read "by
-the client library and never by the project's own code". Both are for the
-owner to accept or change.
+store failure, is the engineer's. NFR-07 now also says the token is read
+under the name `HF_TOKEN` "by the client library and never by the project's
+own code". NFR-06 now says the plan's quota, that a deleted object counts
+until a squash, and that the software squashes after every turn. All three
+are for the owner to accept or change.
 
 ## Verification
 
@@ -267,13 +271,14 @@ scripts/check.sh            # lock, format, lint, types, secret scan, tests
 uv run pytest tests/test_hf.py tests/test_hub.py tests/test_storecheck.py
 ```
 
-- `scripts/check.sh` from Git Bash: 635 passed, 1 skipped (the
+- `scripts/check.sh` from Git Bash: 638 passed, 1 skipped (the
   `torch.compile` test, which needs the C++ compiler on PATH).
-- `tests/test_hf.py`, 26 tests: the five operations on the stand-in; an
+- `tests/test_hf.py`, 29 tests: the five operations on the stand-in; an
   object the Hub stored wrongly is removed; a commit to another run is not a
   conflict and a change to the object is; running out of time is a store
   failure; a write that landed is recognised; of many sessions writing at
   once exactly one succeeds; a squash under a read or a write is survived;
+  a squash the Hub refuses is said and ends no turn in an error;
   and a whole four-segment relay on the Hub store ends bit-identical to an
   uninterrupted run and leaves only the retained checkpoints counted after
   its squashes.
@@ -295,12 +300,22 @@ uv run pytest tests/test_hf.py tests/test_hub.py tests/test_storecheck.py
 - That the service refuses a commit whose parent is not the head, with any
   error, and that two such commits cannot both be accepted.
 - That it reports a SHA-256 for a large file, including under Xet storage.
-- Upload and download speed from Colab, rate limits on commits (a turn makes
-  about eleven per checkpoint), the download allowance.
+- Upload and download speed from Colab, and the download allowance.
+- **Rate limits on commits.** A turn makes about eleven commits per
+  checkpoint: about 26 an hour at the default interval, about 130 an hour in
+  the acceptance test. The Hub's documentation publishes no limit for
+  commits and advises several files per commit. If the real store answers
+  with HTTP 429, a checkpoint's objects should go into one commit. That
+  needs a way to put several objects at once, beside the five operations,
+  and is the owner's decision.
 - That a member's token may squash the history, how long the quota takes to
   follow, and what happens when the quota is reached.
 - Whether a squash can remove a large file another member has uploaded but
-  not yet committed.
+  not yet committed. The check after a put compares the checksum the Hub
+  records and does not read the file back, so such damage would show only at
+  the next resume, as a failed download and a fallback.
+- The race of two writers in `check-store` is five trials. A pass is
+  evidence that the conditional write is atomic, not proof.
 - The notebooks' token cell, and `huggingface_hub` 2.5.0 beside the
   libraries a Colab runtime comes with.
 - Anything on a GPU.

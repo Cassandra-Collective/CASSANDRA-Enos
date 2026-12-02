@@ -33,7 +33,7 @@ from cassandra_enos.relay.storage import (
     sha256_bytes,
     sha256_file,
 )
-from cassandra_enos.relay.turn import TurnRequest, TurnResult, run_turn
+from cassandra_enos.relay.turn import TurnRequest, TurnResult, compact_store, run_turn
 
 from .conftest import CLEAN_CODE
 from .fake_hub import LARGE_FILE_BYTES, FakeHub
@@ -384,6 +384,51 @@ def test_compacting_frees_what_deleted_objects_held_and_keeps_the_rest(
     assert hub.commit_count() == 1
     assert storage.list_keys("") == ["runs/demo/LATEST", "runs/demo/new"]
     assert storage.get("runs/demo/new") == LARGE + b"!"
+
+
+def test_a_squash_the_hub_refuses_is_said_and_does_not_end_the_turn_in_an_error(
+    storage: HubStorage, hub: FakeHub
+) -> None:
+    """A member's token may not be allowed to squash. Nobody has tried."""
+
+    def refuse(message: str) -> None:
+        raise HubError("403: this token may not rewrite the history")
+
+    hub.squash = refuse  # type: ignore[method-assign]
+    said: list[str] = []
+
+    assert compact_store(storage, say=said.append) is False
+
+    assert hub.squashes == 0
+    assert len(said) == 1
+    assert "not reclaimed" in said[0]
+    assert "403" in said[0]
+
+
+def test_a_store_that_cannot_be_measured_is_still_squashed(
+    storage: HubStorage, hub: FakeHub
+) -> None:
+    storage.put("runs/demo/old", LARGE)
+    storage.delete("runs/demo/old")
+
+    def refuse() -> int:
+        raise HubError("listing large files failed")
+
+    hub.stored_bytes = refuse  # type: ignore[method-assign]
+    said: list[str] = []
+
+    assert compact_store(storage, say=said.append) is True
+
+    assert hub.squashes == 1
+    assert "an unknown amount" in said[0]
+
+
+def test_a_local_folder_has_nothing_to_reclaim(tmp_path: Path) -> None:
+    said: list[str] = []
+
+    assert compact_store(LocalFolderStorage(tmp_path / "store"), say=said.append) is False
+
+    assert said == []
 
 
 def test_a_squash_under_a_read_or_a_write_is_survived(hub: FakeHub, clock: FakeClock) -> None:

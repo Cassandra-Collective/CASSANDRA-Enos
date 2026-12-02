@@ -621,20 +621,25 @@ def run_turn(
 def compact_store(storage: Storage, *, say: Say) -> bool:
     """Reclaim the space deleted checkpoints still hold, where the store needs it.
 
-    Returns whether anything was done. A store that frees space on delete, as
-    a local folder does, is left alone. A failure is reported and not raised:
-    the turn is over and the baton is free, and the next turn tries again.
+    Returns whether the space was reclaimed. A store that frees space on
+    delete, as a local folder does, is left alone. A failure is reported and
+    not raised: the turn is over and the baton is free, and the next turn
+    tries again. Measuring the store is only for the message, so a
+    measurement that fails does not stop the reclaiming.
     """
     if not isinstance(storage, Reclaimable):
         return False
     try:
-        before = storage.stored_bytes()
+        held = f"{storage.stored_bytes() / 2**30:.1f} GiB"
+    except StorageError as error:
+        held = f"an unknown amount ({error})"
+    try:
         storage.compact()
     except StorageError as error:
         say(f"the store's old checkpoints were not reclaimed: {error}")
         return False
     say(
-        f"the store held {before / 2**30:.1f} GiB before its history was squashed; "
+        f"the store held {held} before its history was squashed; "
         "the Hub can take up to 36 hours to show the space as free"
     )
     return True

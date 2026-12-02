@@ -117,8 +117,9 @@ acceptance test. That is the first real measurement.
 
 ## What the software assumes about Hugging Face
 
-Each of these is how the stand-in used in the tests behaves. The first column
-of `check-store` lines above tests the ones a single member can test.
+Each of these is how the stand-in used in the tests behaves. `check-store`
+tries 1, 2, 5 and 6, and with `--compact` 7 and 8. Nothing tries 3 and 4:
+they are read from the documentation and the library's source.
 
 1. A commit that names a parent is refused unless the head is that parent.
    The documentation says the commit "will fail". It does not say with which
@@ -138,15 +139,29 @@ Not tested by any command, and unknown:
 
 - Whether a commit that names a parent that was squashed away is refused
   cleanly. The software treats any failure there as "read again".
-- Rate limits on commits. A turn makes about eleven commits per checkpoint:
-  one for each of its four objects, one each for LATEST, the heartbeat and
-  the metrics, and one for each object of the checkpoint retention removes.
+- **Rate limits on commits.** A turn makes about eleven commits per
+  checkpoint: one for each of its four objects, one each for LATEST, the
+  heartbeat and the metrics, and one for each object of the checkpoint
+  retention removes. That is about 26 commits an hour at a checkpoint every
+  25 minutes, and about 130 an hour in the acceptance test, at every 5. The
+  Hub's documentation (read on 2 December 2026) publishes no limit for
+  commits: "We don't currently document the rate limits for those specific
+  actions". It does advise several files per commit. A limit that is hit
+  answers with HTTP 429, which the store treats like any failure: it waits
+  and tries again, and a save that cannot be made in
+  `relay.save_retry_minutes` fails. If the acceptance test's rehearsal on
+  the real store shows 429 errors, tell the team: the fix is to put a
+  checkpoint's objects into one commit, which is a change for the owner to
+  decide.
 - The download allowance of the free plan. A turn downloads one checkpoint.
 - Whether a squash by one member can remove a large file that another
   member has uploaded but not yet committed. A turn squashes only after it
   has released the baton, and the next member may already be saving. If
-  the Hub refused that commit, the save would be tried again; if it
-  accepted it, the check after every put would refuse the object.
+  the Hub refused that commit, the save would be tried again. If it
+  accepted it, nothing would notice at once: the check after a put compares
+  the checksum the Hub records and does not read the file back. The damage
+  would show at the next resume, where the download fails its checksum and
+  the previous checkpoint is used (FR-RLY-10).
 - How the service behaves when the quota is reached.
 
 ## Colab
