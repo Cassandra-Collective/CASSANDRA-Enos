@@ -157,19 +157,18 @@ Proposed and not yet decided: the rest of the fine-tuning data follows nanochat'
 
 ## Out of scope
 
-Five things are deliberately left out of this model.
+Four things are deliberately left out of this model. Reinforcement learning was a fifth until 2 December 2026, when the owner chose the full constitutional method for the alignment pass; see the open questions.
 
 | Left out | Why |
 | --- | --- |
 | Mixture of experts | Not pursued for this model. The dense recipe for this target is public and proven, while MoE at this parameter scale is unproven on this backbone and would have cost an estimated 24–108 L4-hours to test. Published results elsewhere are encouraging: [a 2026 study](https://arxiv.org/abs/2605.11689) found MoEs ahead of dense models from about 50M active parameters, and [OLMoE](https://arxiv.org/abs/2409.02060) matched a dense model in about half the wall-clock time at 1.3B active. Neither used this backbone, the Muon optimizer or an L4. It stays a candidate for a later, larger model |
 | Pooled parallel training | CASSANDRA Chorus is paused; relay training carries this model |
-| Reinforcement learning | Not part of nanochat's standard run either |
 | Languages other than English | The comparators are English models |
 | System-level safeguards | Anything that sits in front of the model is a separate piece of work |
 
 ## Open questions
 
-Six questions are open and one is settled. None blocks the first benchmark.
+Eight questions are open and one is settled. None blocks the first benchmark.
 
 - [ ] Each account's real compute units and L4-hours, measured at G0
 - [x] Checkpoint store: a private Hugging Face repository, decided on 1 December 2026. Not yet built or tried
@@ -178,6 +177,8 @@ Six questions are open and one is settled. None blocks the first benchmark.
 - [ ] Pass lines for the behaviour test
 - [ ] Which open-weight model expands the seed conversations, after a licence check
 - [ ] The rest of the fine-tuning data mix
+- [ ] Whether chat fine-tuning runs at a longer context than pretraining, 4,096 or 8,192 tokens as candidates, so the chat model is useful for chosen tasks. Raised by the owner on 2 December 2026. It waits on the choice of use cases, on long training examples, and on a memory measurement on an L4. The gates G1 to G3 keep their own context lengths
+- [ ] The design of the alignment pass as the full constitutional method: a written constitution, a supervised stage and a reinforcement learning stage against a preference model. The owner chose the method on 2 December 2026, with an outside model as judge of answers that Enos writes; the judge writes no training text. Not designed. Open: the supervised stage without rewritten answers, the judge model and its terms of use, the cost, and whether the reinforcement learning stage can drive the one trainer. The sections "After pretraining" and the 10–25 hour estimate for G4 still describe the earlier, lighter plan
 
 ## Not verified, and sources
 
