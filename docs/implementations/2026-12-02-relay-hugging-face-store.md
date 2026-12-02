@@ -208,10 +208,10 @@ CPU in piece 4). 100 GB is 93.1 GiB.
   hour. 93.1 / 6.7 = about 14 hours of training fill the quota if nothing is
   reclaimed.
 - The flagship at an estimated 7 to 9 GB: 17 to 22 GB an hour, about 5 hours.
-- The acceptance test, eight runs of about ten minutes: with the default
-  25-minute interval and the save at each segment's end it would upload about
-  89 GiB. At 5 minutes it uploads about 20 checkpoints, 56 GiB, and retains
-  16, 45 GiB.
+- The acceptance test, eight runs of about ten minutes: at the checkpoint
+  interval of 3 minutes that piece 4 gave the `accept` config it would upload
+  about 32 checkpoints, 89 GiB. At 5 minutes it uploads about 20, 56 GiB, and
+  retains 16, 45 GiB.
 
 With a squash after every turn the store should hold only what is retained.
 Whether the quota follows quickly enough is not known.
@@ -303,9 +303,9 @@ uv run pytest tests/test_hf.py tests/test_hub.py tests/test_storecheck.py
 - Upload and download speed from Colab, and the download allowance.
 - **Rate limits on commits.** A turn makes about eleven commits per
   checkpoint: about 26 an hour at the default interval, about 130 an hour in
-  the acceptance test. The Hub's documentation publishes no limit for
-  commits and advises several files per commit. If the real store answers
-  with HTTP 429, a checkpoint's objects should go into one commit. That
+  the acceptance test. The Hub's documentation says limits on commits exist
+  and does not publish them, and it advises several files per commit. To
+  follow that advice a checkpoint's objects would go into one commit. That
   needs a way to put several objects at once, beside the five operations,
   and is the owner's decision.
 - That a member's token may squash the history, how long the quota takes to
@@ -314,8 +314,14 @@ uv run pytest tests/test_hf.py tests/test_hub.py tests/test_storecheck.py
   not yet committed. The check after a put compares the checksum the Hub
   records and does not read the file back, so such damage would show only at
   the next resume, as a failed download and a fallback.
-- The race of two writers in `check-store` is five trials. A pass is
-  evidence that the conditional write is atomic, not proof.
+- The race of two writers in `check-store` is five rounds. The store
+  refuses a stale write from what it reads before it sends a commit, so a
+  round in which one writer was slower passes without the service refusing
+  anything, and the report cannot tell such a round from one in which both
+  read before either wrote. A failure is proof that the service does not
+  enforce the parent commit. A pass is evidence, not proof. Whether a pass
+  is enough to set `relay.hub_conditional_write_atomic` is the owner's
+  decision.
 - The notebooks' token cell, and `huggingface_hub` 2.5.0 beside the
   libraries a Colab runtime comes with.
 - Anything on a GPU.

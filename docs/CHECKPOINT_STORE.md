@@ -43,7 +43,7 @@ touches nothing under `runs/`. Paste the whole report to the team.
 | an object is listed under its prefix | Listing works | Stop |
 | a conditional write creates an object only once | A second writer is refused | Stop. The baton depends on it |
 | a conditional write that names a stale version is refused | An old view of the baton cannot overwrite a new one | Stop |
-| of two writers at the same moment exactly one wins | The service enforces the parent commit: this is the check nobody has seen pass | Leave `relay.hub_conditional_write_atomic` false, and tell the team |
+| of two writers at the same moment exactly one wins | Evidence that the service enforces the parent commit. See "What the two-writer line can show" | Leave `relay.hub_conditional_write_atomic` false, and tell the team |
 | a small file is stored from disk and verified | A file kept as a plain git file is verified by its blob id | Stop |
 | a large file is stored from disk and verified | The service reports a SHA-256 for a file in large-file storage | Stop. Checkpoints could not be verified |
 | upload speed, download speed | How long a checkpoint takes | See "Is it fast enough" |
@@ -63,10 +63,27 @@ enos relay check-store --compact --size-mb 256
 | the history is squashed and every object is kept | A member's token may squash, and a squash loses no file | Storage cannot be reclaimed: see "Storage" |
 | after the squash the store holds | What the squash freed | The figure can take 36 hours to change |
 
-**When every line has passed**, the team may set
-`relay.hub_conditional_write_atomic = true`, in one commit to the configs.
-Until then every claim of a baton is also confirmed by reading it back after
-15 seconds, as for a store that cannot lock.
+### What the two-writer line can show
+
+The store refuses a stale write in two places. It reads the object first and
+refuses at once if the object has changed. Only then does it send a commit
+that names the head it read, which the service must refuse if the head has
+moved. The lines "creates an object only once" and "names a stale version"
+pass by the first of these alone. They show nothing about the service.
+
+Only the two-writer line can reach the second. Two writers are released at
+the same moment, five times. In a round where both read before either wrote,
+the service itself must refuse one, and two winners would be reported. In a
+round where one writer was slower, it sees the other's write and is refused
+by the first check. The report cannot tell the two kinds of round apart.
+
+So a failure of this line is proof that the service does not enforce the
+parent commit. A pass is evidence, not proof.
+
+Until the team sets `relay.hub_conditional_write_atomic = true`, every claim
+of a baton is also confirmed by reading it back after 15 seconds, as for a
+store that cannot lock. That costs 15 seconds a turn. Every line passing is
+necessary before setting it. Whether it is enough is the owner's decision.
 
 ## Is it fast enough
 
@@ -118,8 +135,9 @@ acceptance test. That is the first real measurement.
 ## What the software assumes about Hugging Face
 
 Each of these is how the stand-in used in the tests behaves. `check-store`
-tries 1, 2, 5 and 6, and with `--compact` 7 and 8. Nothing tries 3 and 4:
-they are read from the documentation and the library's source.
+tries 5 and 6, and with `--compact` 7 and 8. It tries 1 and 2 only as far as
+the two-writer line can: see above. Nothing tries 3 and 4: they are read from
+the documentation and the library's source.
 
 1. A commit that names a parent is refused unless the head is that parent.
    The documentation says the commit "will fail". It does not say with which
@@ -144,14 +162,14 @@ Not tested by any command, and unknown:
   heartbeat and the metrics, and one for each object of the checkpoint
   retention removes. That is about 26 commits an hour at a checkpoint every
   25 minutes, and about 130 an hour in the acceptance test, at every 5. The
-  Hub's documentation (read on 2 December 2026) publishes no limit for
-  commits: "We don't currently document the rate limits for those specific
-  actions". It does advise several files per commit. A limit that is hit
-  answers with HTTP 429, which the store treats like any failure: it waits
-  and tries again, and a save that cannot be made in
-  `relay.save_retry_minutes` fails. If the acceptance test's rehearsal on
-  the real store shows 429 errors, tell the team: the fix is to put a
-  checkpoint's objects into one commit, which is a change for the owner to
+  Hub's documentation (read on 2 December 2026) says that limits on commits
+  exist and that it does not publish them. It advises several files per
+  commit. For its general request limits it documents an HTTP 429 answer;
+  what a commit limit answers with is not documented. The store treats any
+  failure alike: it waits and tries again, and a save that cannot be made in
+  `relay.save_retry_minutes` fails. If saves fail on the real store with
+  errors about quotas or too many requests, tell the team: the fix is to put
+  a checkpoint's objects into one commit, which is a change for the owner to
   decide.
 - The download allowance of the free plan. A turn downloads one checkpoint.
 - Whether a squash by one member can remove a large file that another
