@@ -226,7 +226,8 @@ Decided by the owner on 2 December 2026, each from a multiple-choice question:
   guard has no override; evaluation covers validation loss only; five seeds
   and the range; a relay that is bit-identical in CI.
 
-Added by the engineer and **waiting for the owner's yes**:
+Added by the engineer and accepted by the owner on 2 December 2026, after the
+code was written:
 
 - **FR-RLY-18: a run keeps the gate it was started for, and a gate's pass
   line judges only a run started for that gate.** The owner chose a guard
