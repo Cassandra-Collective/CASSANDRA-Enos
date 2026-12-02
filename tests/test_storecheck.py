@@ -17,7 +17,7 @@ from cassandra_enos.clock import FakeClock
 from cassandra_enos.relay.hf import HubStorage
 from cassandra_enos.relay.hub import HubError
 from cassandra_enos.relay.local import LocalFolderStorage
-from cassandra_enos.relay.storage import Storage, StorageError
+from cassandra_enos.relay.storage import FileToPut, Storage, StorageError
 from cassandra_enos.relay.storecheck import StoreReport, check_store
 
 from .conftest import TickingClock
@@ -89,6 +89,80 @@ def test_a_working_hub_store_passes_and_reports_its_space(tmp_path: Path) -> Non
     # Without --compact the history is left alone.
     assert check(storage, tmp_path).ok
     assert hub.squashes == 1
+
+
+def test_a_store_that_takes_several_objects_at_once_is_tried_that_way(tmp_path: Path) -> None:
+    """A checkpoint goes up in one step on such a store, so the check tries one."""
+    hub = FakeHub()
+    storage = HubStorage(hub, clock=FakeClock(), retry_seconds=30.0)
+    report = check(storage, tmp_path)
+
+    assert report.ok, report.lines()
+    names = [item.name for item in report.checks]
+    together = names.index("three files (0.0 MB) are stored in one step and verified")
+    assert names[together + 1] == "several objects are removed in one step"
+    assert names[together + 2] == "objects are deleted, and the scratch folder is left empty"
+    assert any(message.startswith("put 3 objects") for message in hub.messages)
+    assert any(message.startswith("delete 3 objects") for message in hub.messages)
+    assert storage.list_keys("") == []
+    assert list((tmp_path / "scratch").iterdir()) == []
+
+
+def test_a_store_that_loses_one_of_several_files_is_caught_and_leaves_nothing(
+    tmp_path: Path,
+) -> None:
+    class LosesOne(FakeHub):
+        def commit(
+            self,
+            *,
+            add: Mapping[str, bytes | Path],
+            delete: Sequence[str],
+            parent: str | None,
+            message: str,
+        ) -> str:
+            head = super().commit(add=add, delete=delete, parent=parent, message=message)
+            if message.startswith("put 3 objects"):
+                self.forget(next(path for path in add if path.endswith("second")))
+            return head
+
+    storage = HubStorage(LosesOne(), clock=FakeClock(), retry_seconds=30.0)
+    report = check(storage, tmp_path)
+
+    assert failed(report) == ["three files (0.0 MB) are stored in one step and verified"]
+    assert "several objects are removed in one step" not in [item.name for item in report.checks]
+    assert storage.list_keys("") == []
+    assert list((tmp_path / "scratch").iterdir()) == []
+
+
+def test_a_store_that_damages_one_of_several_files_after_checking_it_is_caught(
+    tmp_path: Path,
+) -> None:
+    """The check reads each file back: the store's own check after a put is not enough."""
+    hub = FakeHub()
+
+    class DamagesLater(HubStorage):
+        def put_files(self, files: Sequence[FileToPut]) -> None:
+            super().put_files(files)
+            hub.corrupt(files[1].key)
+
+    storage = DamagesLater(hub, clock=FakeClock(), retry_seconds=30.0)
+    report = check(storage, tmp_path)
+
+    assert failed(report) == ["three files (0.0 MB) are stored in one step and verified"]
+    assert storage.list_keys("") == []
+    assert list((tmp_path / "scratch").iterdir()) == []
+
+
+def test_a_store_that_does_not_remove_several_objects_is_caught(tmp_path: Path) -> None:
+    class KeepsThem(HubStorage):
+        def delete_many(self, keys: Sequence[str]) -> None:
+            return None
+
+    storage = KeepsThem(FakeHub(), clock=FakeClock(), retry_seconds=30.0)
+    report = check(storage, tmp_path)
+
+    assert failed(report) == ["several objects are removed in one step"]
+    assert storage.list_keys("") == [], "the clean-up removed them one at a time"
 
 
 def test_a_public_repository_is_reported(tmp_path: Path) -> None:

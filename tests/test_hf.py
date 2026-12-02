@@ -17,14 +17,22 @@ from cassandra_enos.clock import FakeClock
 from cassandra_enos.config import Config
 from cassandra_enos.metrics import ListSink
 from cassandra_enos.relay.baton import read_baton
-from cassandra_enos.relay.checkpoint import load_checkpoint, read_latest
+from cassandra_enos.relay.checkpoint import (
+    PublishResult,
+    load_checkpoint,
+    publish_checkpoint,
+    read_latest,
+)
 from cassandra_enos.relay.hf import HubStorage, git_blob_id_of_file
 from cassandra_enos.relay.hub import HubError, git_blob_id
 from cassandra_enos.relay.local import LocalFolderStorage
 from cassandra_enos.relay.runlog import read_run_log
 from cassandra_enos.relay.storage import (
+    Batched,
+    FileToPut,
     InvalidKeyError,
     ObjectNotFoundError,
+    ReadOnlyStorage,
     Reclaimable,
     Storage,
     StorageChecksumError,
@@ -34,8 +42,9 @@ from cassandra_enos.relay.storage import (
     sha256_file,
 )
 from cassandra_enos.relay.turn import TurnRequest, TurnResult, compact_store, run_turn
+from cassandra_enos.trainer import SegmentBudget
 
-from .conftest import CLEAN_CODE
+from .conftest import CLEAN_CODE, TrainerFactory
 from .fake_hub import LARGE_FILE_BYTES, FakeHub
 
 BATON = "runs/demo/baton.json"
@@ -471,6 +480,247 @@ def test_a_squash_under_a_read_or_a_write_is_survived(hub: FakeHub, clock: FakeC
     assert hub.squashes == 4
 
 
+# Several objects in one commit (storage.Batched)
+
+
+def files_to_put(tmp_path: Path, contents: Mapping[str, bytes]) -> list[FileToPut]:
+    items = []
+    for number, (key, data) in enumerate(contents.items()):
+        source = tmp_path / f"upload-{number}"
+        source.write_bytes(data)
+        items.append(FileToPut(key=key, source=source, sha256=sha256_bytes(data)))
+    return items
+
+
+GROUP = {
+    "runs/demo/checkpoints/step-1/weights": LARGE,
+    "runs/demo/checkpoints/step-1/optimizer": LARGE + b"!",
+    "runs/demo/checkpoints/step-1/state.json": SMALL,
+    "runs/demo/checkpoints/step-1/manifest.json": b'{"files": 3}',
+}
+
+
+def test_the_hub_store_takes_several_objects_in_one_step_and_a_folder_does_not(
+    storage: HubStorage, tmp_path: Path
+) -> None:
+    assert isinstance(storage, Batched)
+    assert not isinstance(LocalFolderStorage(tmp_path / "store"), Batched)
+    assert not isinstance(ReadOnlyStorage(storage, writable_prefix="runs/demo/results/"), Batched)
+
+
+def test_several_files_go_in_one_commit_and_each_is_verified(
+    storage: HubStorage, hub: FakeHub, tmp_path: Path
+) -> None:
+    before = len(hub.messages)
+
+    storage.put_files(files_to_put(tmp_path, GROUP))
+
+    assert len(hub.messages) == before + 1, "one commit for the four of them"
+    assert storage.list_keys("runs/demo/") == sorted(GROUP)
+    for key, data in GROUP.items():
+        assert storage.get(key, sha256=sha256_bytes(data)) == data
+
+    storage.put_files([])
+    assert len(hub.messages) == before + 1, "nothing to store is no commit"
+
+
+@pytest.mark.parametrize("fault", ["damaged", "not-listed", "no-checksum-reported"])
+def test_if_one_of_several_files_was_not_stored_as_meant_none_is_kept(
+    clock: FakeClock, tmp_path: Path, fault: str
+) -> None:
+    """All or none, and not because a commit is: the Hub is asked about every file."""
+    bad = "runs/demo/checkpoints/step-1/optimizer"
+
+    class Faulty(FakeHub):
+        def commit(self, **arguments: Any) -> str:
+            head = super().commit(**arguments)
+            if arguments["message"].startswith("put 4 objects"):
+                if fault == "damaged":
+                    self.corrupt(bad)
+                elif fault == "not-listed":
+                    self.forget(bad)
+                else:
+                    self.report_sha256 = False
+            return head
+
+    hub = Faulty()
+    storage = HubStorage(hub, clock=clock, retry_seconds=60.0)
+    storage.put("runs/demo/LATEST", SMALL)
+
+    with pytest.raises(StorageChecksumError, match="none of the 4 objects was kept") as refusal:
+        storage.put_files(files_to_put(tmp_path, GROUP))
+
+    assert bad in str(refusal.value)
+    assert storage.list_keys("runs/demo/") == ["runs/demo/LATEST"]
+
+
+def test_a_commit_of_several_files_that_the_hub_refuses_stores_none(
+    storage: HubStorage, hub: FakeHub, tmp_path: Path
+) -> None:
+    def refuse(message: str) -> None:
+        raise HubError("503: try again later")
+
+    hub.before_commit = refuse
+    with pytest.raises(StorageError, match="503"):
+        storage.put_files(files_to_put(tmp_path, GROUP))
+    hub.before_commit = None
+
+    assert storage.list_keys("runs/demo/") == []
+
+
+def test_the_same_key_twice_and_an_invalid_key_are_refused_before_the_hub_is_asked(
+    storage: HubStorage, hub: FakeHub, tmp_path: Path
+) -> None:
+    twice = files_to_put(tmp_path, {"runs/demo/a": SMALL}) * 2
+    with pytest.raises(InvalidKeyError, match="twice"):
+        storage.put_files(twice)
+    with pytest.raises(InvalidKeyError):
+        storage.put_files(files_to_put(tmp_path, {"runs/../outside": SMALL}))
+    with pytest.raises(InvalidKeyError):
+        storage.delete_many(["runs/demo/a", "/absolute"])
+    assert hub.messages == []
+
+
+def test_several_objects_are_removed_in_one_commit_and_a_missing_one_is_no_error(
+    storage: HubStorage, hub: FakeHub, tmp_path: Path
+) -> None:
+    storage.put_files(files_to_put(tmp_path, GROUP))
+    storage.put("runs/demo/LATEST", SMALL)
+    before = len(hub.messages)
+
+    storage.delete_many([*GROUP, "runs/demo/checkpoints/step-1/never-stored"])
+
+    assert len(hub.messages) == before + 1, "one commit for the four of them"
+    assert storage.list_keys("runs/demo/") == ["runs/demo/LATEST"]
+
+    storage.delete_many(list(GROUP))
+    storage.delete_many([])
+    assert len(hub.messages) == before + 1, "nothing left to remove is no commit"
+
+
+def test_objects_another_session_removed_in_the_same_moment_are_no_error(
+    storage: HubStorage, hub: FakeHub, tmp_path: Path
+) -> None:
+    """Two sessions' retention meet. The stand-in fails a commit that removes a missing file."""
+    storage.put_files(files_to_put(tmp_path, GROUP))
+    first = next(iter(GROUP))
+
+    def another_session(message: str) -> None:
+        if message.startswith("delete 4 objects"):
+            hub.before_commit = None
+            hub.commit(add={}, delete=[first], parent=None, message="the other session")
+
+    hub.before_commit = another_session
+    storage.delete_many(list(GROUP))
+
+    assert storage.list_keys("runs/demo/") == []
+    assert hub.messages[-1].startswith("delete 3 objects")
+
+
+def test_objects_the_hub_will_not_remove_are_a_store_failure(
+    storage: HubStorage, hub: FakeHub, tmp_path: Path
+) -> None:
+    storage.put_files(files_to_put(tmp_path, GROUP))
+
+    def refuse(message: str) -> None:
+        raise HubError("403: this token may not delete")
+
+    hub.before_commit = refuse
+    with pytest.raises(StorageError, match="403"):
+        storage.delete_many(list(GROUP))
+    hub.before_commit = None
+
+    assert storage.list_keys("runs/demo/") == sorted(GROUP)
+
+
+# A checkpoint is one commit (FR-RLY-01, FR-RLY-03, FR-RLY-04)
+
+
+def checkpoint_commits(hub: FakeHub, since: int = 0) -> list[str]:
+    """What each commit since then was, without the names of the objects."""
+    kinds = []
+    for message in hub.messages[since:]:
+        words = message.split()
+        if words[0] == "conditional":
+            kinds.append(f"conditional put {words[2].rsplit('/', 1)[1]}")
+        elif words[2:3] == ["objects,"]:
+            kinds.append(" ".join(words[:3]).rstrip(","))
+        else:
+            kinds.append(f"{words[0]} {words[1].rsplit('/', 1)[1]}")
+    return kinds
+
+
+def test_a_checkpoint_is_one_commit_and_so_is_the_removal_of_an_old_one(
+    make_trainer: TrainerFactory,
+    tiny_config: Config,
+    storage: HubStorage,
+    hub: FakeHub,
+    tmp_path: Path,
+) -> None:
+    trainer = make_trainer(tiny_config.with_overrides({"train.total_steps": 24}))
+    seen = []
+    for number in range(3):
+        trainer.train(SegmentBudget(max_steps=3))
+        before = len(hub.messages)
+        result = publish_checkpoint(
+            storage, "demo", trainer.snapshot(), epoch=1, scratch=tmp_path / "out", now=1.8e9
+        )
+        seen.append(checkpoint_commits(hub, before))
+        assert len(result.deleted) == (1 if number == 2 else 0)
+
+    assert seen == [
+        ["put 4 objects", "conditional put LATEST"],
+        ["put 4 objects", "conditional put LATEST"],
+        ["put 4 objects", "conditional put LATEST", "delete 4 objects"],
+    ]
+    loaded = load_checkpoint(storage, "demo", scratch=tmp_path / "in")
+    assert loaded is not None
+    assert loaded.ref.step == 9
+    assert not loaded.fallback
+
+
+def test_a_checkpoint_the_hub_stored_wrongly_is_not_published_and_leaves_no_folder(
+    make_trainer: TrainerFactory, tiny_config: Config, clock: FakeClock, tmp_path: Path
+) -> None:
+    """Safety rests on LATEST not naming the folder, and the folder is removed as well."""
+
+    class LosesAFile(FakeHub):
+        faulty = False
+
+        def commit(self, **arguments: Any) -> str:
+            head = super().commit(**arguments)
+            if self.faulty and arguments["message"].startswith("put 4 objects"):
+                self.forget(next(path for path in arguments["add"] if path.endswith("weights")))
+            return head
+
+    hub = LosesAFile()
+    storage = HubStorage(hub, clock=clock, retry_seconds=60.0)
+    trainer = make_trainer(tiny_config.with_overrides({"train.total_steps": 24}))
+
+    def publish() -> PublishResult:
+        return publish_checkpoint(
+            storage, "demo", trainer.snapshot(), epoch=1, scratch=tmp_path / "out", now=1.8e9
+        )
+
+    trainer.train(SegmentBudget(max_steps=3))
+    good = publish().ref
+    trainer.train(SegmentBudget(max_steps=3))
+
+    hub.faulty = True
+    with pytest.raises(StorageChecksumError, match="does not list the object"):
+        publish()
+    hub.faulty = False
+
+    latest = read_latest(storage, "demo")
+    assert latest is not None
+    assert latest[0].checkpoints == (good,)
+    assert {key.split("/")[3] for key in storage.list_keys("runs/demo/checkpoints/")} == {
+        good.directory
+    }
+    # The same step is published again once the Hub behaves.
+    assert publish().ref.step == 6
+
+
 # A whole relay on the Hub store
 
 
@@ -515,6 +765,15 @@ def test_a_relay_on_the_hub_store_matches_an_uninterrupted_run_and_reclaims_its_
         assert clock.now() - started >= 15, "the claim was confirmed by reading it back"
         assert hub.squashes == number, "the history is squashed when the turn is over"
         assert hub.commit_count() == 1
+
+    # Each checkpoint was one commit, and each removal of an old one was one.
+    kinds = checkpoint_commits(hub)
+    assert kinds.count("put 4 objects") == 4
+    assert kinds.count("delete 4 objects") == 2
+    one_at_a_time = ("put runs/relay/checkpoints/", "delete runs/relay/checkpoints/")
+    assert not [message for message in hub.messages if message.startswith(one_at_a_time)], (
+        "nothing of a checkpoint went up or was removed one object at a time"
+    )
 
     lines = read_run_log(relay_store, "relay")
     assert [(line.start_step, line.end_step) for line in lines] == [

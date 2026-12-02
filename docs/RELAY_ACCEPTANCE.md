@@ -100,6 +100,11 @@ one member about two hours of one L4 and answers what nobody knows yet.
 Colab's own disk is lost with the session, so the rehearsal has to finish in
 one session, or be started again.
 
+The rehearsal stores its checkpoints in a folder, one object at a time. On
+the team's store a checkpoint goes up as one commit, which the rehearsal
+does not try. `PART = "check"` does: its line "three files are stored in one
+step and verified" takes that path on the real store.
+
 ## Set the step count
 
 A run should take about ten minutes on an L4. From the rehearsal:

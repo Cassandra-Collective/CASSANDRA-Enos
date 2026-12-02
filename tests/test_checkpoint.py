@@ -1,12 +1,15 @@
 """Checkpoints in the store (FR-RLY-01, FR-RLY-03, FR-RLY-04, FR-RLY-10, NFR-09).
 
-Everything here runs on a CPU with the tiny model, in fp32, against the
-local-folder backend.
+Everything here runs on a CPU with the tiny model, in fp32. Every test runs
+twice: against the local-folder backend, which stores a checkpoint's objects
+one at a time, and against the Hugging Face store on its stand-in, which
+stores them in one commit (``storage.Batched``). The two paths must not
+differ in anything a test here can see.
 """
 
 import json
 import pickle
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -31,8 +34,11 @@ from cassandra_enos.relay.checkpoint import (
     publish_checkpoint,
     read_latest,
 )
+from cassandra_enos.relay.hf import HubStorage
 from cassandra_enos.relay.local import LocalFolderStorage
 from cassandra_enos.relay.storage import (
+    Batched,
+    FileToPut,
     Storage,
     StorageError,
     VersionConflictError,
@@ -43,6 +49,7 @@ from cassandra_enos.state import file_to_tensors
 from cassandra_enos.trainer import SegmentBudget, Snapshot, Trainer
 
 from .conftest import TrainerFactory
+from .fake_hub import FakeHub
 
 RUN = "tiny-seed0"
 NOW = 1_800_000_000.0
@@ -61,9 +68,24 @@ def quick(tiny_config: Config) -> Config:
     )
 
 
-@pytest.fixture
-def storage(tmp_path: Path) -> LocalFolderStorage:
+class StandInStore(HubStorage):
+    """The Hugging Face store on its stand-in, which a test can reach to do damage."""
+
+    def __init__(self) -> None:
+        self.hub = FakeHub()
+        super().__init__(self.hub, retry_seconds=30.0)
+
+
+@pytest.fixture(params=["folder", "hub"])
+def storage(request: pytest.FixtureRequest, tmp_path: Path) -> Storage:
+    if request.param == "hub":
+        return StandInStore()
     return LocalFolderStorage(tmp_path / "store")
+
+
+def test_the_two_stores_take_the_two_paths(storage: Storage) -> None:
+    """Otherwise running every test twice would show nothing."""
+    assert isinstance(storage, Batched) is isinstance(storage, StandInStore)
 
 
 Publisher = Callable[..., PublishResult]
@@ -91,7 +113,7 @@ def train(trainer: Trainer, steps: int) -> None:
     trainer.train(SegmentBudget(max_steps=steps))
 
 
-def folders(storage: LocalFolderStorage) -> list[str]:
+def folders(storage: Storage) -> list[str]:
     """The checkpoint folders in the store, in order."""
     prefix = f"runs/{RUN}/checkpoints/"
     return sorted({key[len(prefix) :].split("/")[0] for key in storage.list_keys(prefix)})
@@ -104,9 +126,14 @@ def listed(storage: Storage) -> list[str]:
     return [ref.directory for ref in found[0].checkpoints]
 
 
-def damage(storage: LocalFolderStorage, ref: CheckpointRef, name: str) -> None:
+def damage(storage: Storage, ref: CheckpointRef, name: str) -> None:
     """Flip one byte of a stored object, behind the storage interface's back."""
-    path = storage.root.joinpath(*checkpoint_key(RUN, ref.directory, name).split("/"))
+    key = checkpoint_key(RUN, ref.directory, name)
+    if isinstance(storage, StandInStore):
+        storage.hub.corrupt(key)
+        return
+    assert isinstance(storage, LocalFolderStorage)
+    path = storage.root.joinpath(*key.split("/"))
     data = bytearray(path.read_bytes())
     data[len(data) // 2] ^= 0xFF
     path.write_bytes(bytes(data))
@@ -125,9 +152,18 @@ class Hooked:
 
     The hook can raise, as a session that dies at that point would, or act as
     another session would at that moment.
+
+    Around a store that takes several objects in one step, it does too, and
+    the hook is called once for each object before the step is made. So a
+    test that dies at the n-th write means the same on both stores.
     """
 
-    def __init__(self, inner: LocalFolderStorage, hook: Callable[[str, str], None]) -> None:
+    def __new__(cls, inner: Storage, hook: Callable[[str, str], None]) -> "Hooked":
+        if isinstance(inner, Batched) and not issubclass(cls, _HookedBatch):
+            cls = type(cls.__name__, (cls, _HookedBatch), {})
+        return super().__new__(cls)
+
+    def __init__(self, inner: Storage, hook: Callable[[str, str], None]) -> None:
         self._inner = inner
         self._hook = hook
 
@@ -163,11 +199,28 @@ class Hooked:
         self._inner.delete(key)
 
 
+class _HookedBatch:
+    """What ``Hooked`` gains around a store with ``storage.Batched``."""
+
+    _inner: Storage
+    _hook: Callable[[str, str], None]
+
+    def put_files(self, files: Sequence[FileToPut]) -> None:
+        for item in files:
+            self._hook("put_files", item.key)
+        assert isinstance(self._inner, Batched)
+        self._inner.put_files(files)
+
+    def delete_many(self, keys: Sequence[str]) -> None:
+        assert isinstance(self._inner, Batched)
+        self._inner.delete_many(keys)
+
+
 # What a checkpoint holds (FR-RLY-01)
 
 
 def test_a_checkpoint_holds_everything_needed_to_continue(
-    make_trainer: TrainerFactory, quick: Config, storage: LocalFolderStorage, publish: Publisher
+    make_trainer: TrainerFactory, quick: Config, storage: Storage, publish: Publisher
 ) -> None:
     trainer = make_trainer(quick)
     train(trainer, 3)
@@ -211,7 +264,7 @@ def test_a_checkpoint_holds_everything_needed_to_continue(
 
 
 def test_the_stored_files_are_the_bytes_a_snapshot_serialises_to(
-    make_trainer: TrainerFactory, quick: Config, storage: LocalFolderStorage, publish: Publisher
+    make_trainer: TrainerFactory, quick: Config, storage: Storage, publish: Publisher
 ) -> None:
     trainer = make_trainer(quick)
     train(trainer, 2)
@@ -224,7 +277,7 @@ def test_the_stored_files_are_the_bytes_a_snapshot_serialises_to(
 def test_a_loaded_checkpoint_is_the_snapshot_that_was_published(
     make_trainer: TrainerFactory,
     quick: Config,
-    storage: LocalFolderStorage,
+    storage: Storage,
     publish: Publisher,
     tmp_path: Path,
 ) -> None:
@@ -247,7 +300,7 @@ def test_a_loaded_checkpoint_is_the_snapshot_that_was_published(
 def test_a_checkpoint_before_the_first_step_can_be_published_and_loaded(
     make_trainer: TrainerFactory,
     quick: Config,
-    storage: LocalFolderStorage,
+    storage: Storage,
     publish: Publisher,
     tmp_path: Path,
 ) -> None:
@@ -261,7 +314,7 @@ def test_a_checkpoint_before_the_first_step_can_be_published_and_loaded(
 
 
 def test_a_run_resumed_through_the_store_is_bit_identical_to_an_uninterrupted_one(
-    make_trainer: TrainerFactory, quick: Config, storage: LocalFolderStorage, tmp_path: Path
+    make_trainer: TrainerFactory, quick: Config, storage: Storage, tmp_path: Path
 ) -> None:
     """Four sessions, each a new trainer that knows only what the store holds."""
     whole = make_trainer(quick, cache="whole")
@@ -307,7 +360,7 @@ def test_a_run_resumed_through_the_store_is_bit_identical_to_an_uninterrupted_on
 def test_a_publish_that_dies_at_any_stage_leaves_the_previous_checkpoint_latest(
     make_trainer: TrainerFactory,
     quick: Config,
-    storage: LocalFolderStorage,
+    storage: Storage,
     publish: Publisher,
     tmp_path: Path,
     dies_at: int,
@@ -345,7 +398,11 @@ def test_a_publish_that_dies_at_any_stage_leaves_the_previous_checkpoint_latest(
 
 
 def test_publishing_the_same_step_twice_touches_nothing_latest_vouches_for(
-    make_trainer: TrainerFactory, quick: Config, storage: LocalFolderStorage, publish: Publisher
+    make_trainer: TrainerFactory,
+    quick: Config,
+    storage: Storage,
+    publish: Publisher,
+    tmp_path: Path,
 ) -> None:
     """A session asked to save again at a step it has already published."""
     trainer = make_trainer(quick)
@@ -360,7 +417,7 @@ def test_publishing_the_same_step_twice_touches_nothing_latest_vouches_for(
         RUN,
         trainer.snapshot(),
         epoch=1,
-        scratch=storage.root.parent / "scratch",
+        scratch=tmp_path / "scratch",
         now=NOW + 3600,
     )
     assert again.ref == first.ref
@@ -373,7 +430,7 @@ def test_publishing_the_same_step_twice_touches_nothing_latest_vouches_for(
 
 
 def test_a_refusal_that_changed_nothing_is_tried_again(
-    make_trainer: TrainerFactory, quick: Config, storage: LocalFolderStorage, publish: Publisher
+    make_trainer: TrainerFactory, quick: Config, storage: Storage, publish: Publisher
 ) -> None:
     """A backend may refuse a conditional put although the object did not change."""
     refusals = 0
@@ -392,7 +449,7 @@ def test_a_refusal_that_changed_nothing_is_tried_again(
 
 
 def test_a_switch_that_landed_but_was_reported_refused_counts_as_published(
-    make_trainer: TrainerFactory, quick: Config, storage: LocalFolderStorage, publish: Publisher
+    make_trainer: TrainerFactory, quick: Config, storage: Storage, publish: Publisher
 ) -> None:
     class LostAnswer(Hooked):
         def conditional_put(self, key: str, data: bytes, *, expected_version: str | None) -> str:
@@ -412,7 +469,7 @@ def test_a_switch_that_landed_but_was_reported_refused_counts_as_published(
 def test_a_damaged_object_is_caught_and_the_previous_checkpoint_is_used(
     make_trainer: TrainerFactory,
     quick: Config,
-    storage: LocalFolderStorage,
+    storage: Storage,
     publish: Publisher,
     tmp_path: Path,
     name: str,
@@ -439,7 +496,7 @@ def test_a_damaged_object_is_caught_and_the_previous_checkpoint_is_used(
 def test_a_missing_object_is_caught_like_a_damaged_one(
     make_trainer: TrainerFactory,
     quick: Config,
-    storage: LocalFolderStorage,
+    storage: Storage,
     publish: Publisher,
     tmp_path: Path,
 ) -> None:
@@ -459,7 +516,7 @@ def test_a_missing_object_is_caught_like_a_damaged_one(
 def test_when_every_checkpoint_is_damaged_the_run_is_refused(
     make_trainer: TrainerFactory,
     quick: Config,
-    storage: LocalFolderStorage,
+    storage: Storage,
     publish: Publisher,
     tmp_path: Path,
 ) -> None:
@@ -480,7 +537,7 @@ def test_when_every_checkpoint_is_damaged_the_run_is_refused(
 def test_nothing_is_parsed_before_its_checksum_matched(
     make_trainer: TrainerFactory,
     quick: Config,
-    storage: LocalFolderStorage,
+    storage: Storage,
     publish: Publisher,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -511,7 +568,7 @@ def test_nothing_is_parsed_before_its_checksum_matched(
 def test_an_unreachable_store_is_not_mistaken_for_a_damaged_checkpoint(
     make_trainer: TrainerFactory,
     quick: Config,
-    storage: LocalFolderStorage,
+    storage: Storage,
     publish: Publisher,
     tmp_path: Path,
 ) -> None:
@@ -533,7 +590,7 @@ def test_an_unreachable_store_is_not_mistaken_for_a_damaged_checkpoint(
 def test_a_checkpoint_found_damaged_leaves_latest_at_the_next_publish(
     make_trainer: TrainerFactory,
     quick: Config,
-    storage: LocalFolderStorage,
+    storage: Storage,
     publish: Publisher,
     tmp_path: Path,
 ) -> None:
@@ -557,9 +614,7 @@ def test_a_checkpoint_found_damaged_leaves_latest_at_the_next_publish(
     assert folders(storage) == [older.directory, after.directory], "the damaged one is deleted"
 
 
-def test_a_latest_that_cannot_be_read_is_refused(
-    storage: LocalFolderStorage, tmp_path: Path
-) -> None:
+def test_a_latest_that_cannot_be_read_is_refused(storage: Storage, tmp_path: Path) -> None:
     storage.put(latest_key(RUN), b"not json")
     with pytest.raises(CheckpointError, match="cannot be read"):
         load_checkpoint(storage, RUN, scratch=tmp_path / "in")
@@ -570,9 +625,7 @@ def test_a_latest_that_cannot_be_read_is_refused(
 
 
 @pytest.mark.parametrize("run", ["", "../other", "a/b", ".hidden", "x" * 65])
-def test_invalid_run_names_are_refused(
-    storage: LocalFolderStorage, tmp_path: Path, run: str
-) -> None:
+def test_invalid_run_names_are_refused(storage: Storage, tmp_path: Path, run: str) -> None:
     with pytest.raises(CheckpointError, match="invalid run name"):
         load_checkpoint(storage, run, scratch=tmp_path / "in")
 
@@ -581,7 +634,7 @@ def test_invalid_run_names_are_refused(
 
 
 def test_retention_keeps_the_last_two_checkpoints(
-    make_trainer: TrainerFactory, quick: Config, storage: LocalFolderStorage, publish: Publisher
+    make_trainer: TrainerFactory, quick: Config, storage: Storage, publish: Publisher
 ) -> None:
     assert quick.relay.retain_checkpoints == 2, "the SRS's proposed value is the default"
     trainer = make_trainer(quick)
@@ -597,7 +650,7 @@ def test_retention_keeps_the_last_two_checkpoints(
 
 
 def test_the_number_of_checkpoints_kept_can_be_set(
-    make_trainer: TrainerFactory, quick: Config, storage: LocalFolderStorage, publish: Publisher
+    make_trainer: TrainerFactory, quick: Config, storage: Storage, publish: Publisher
 ) -> None:
     trainer = make_trainer(quick)
     published = []
@@ -615,7 +668,7 @@ def test_the_number_of_checkpoints_kept_can_be_set(
 def test_a_checkpoint_a_result_record_names_is_never_deleted(
     make_trainer: TrainerFactory,
     quick: Config,
-    storage: LocalFolderStorage,
+    storage: Storage,
     publish: Publisher,
     tmp_path: Path,
 ) -> None:
@@ -664,7 +717,7 @@ def test_a_checkpoint_a_result_record_names_is_never_deleted(
 def test_a_result_record_that_cannot_be_read_stops_all_deletion(
     make_trainer: TrainerFactory,
     quick: Config,
-    storage: LocalFolderStorage,
+    storage: Storage,
     publish: Publisher,
     content: bytes,
 ) -> None:
@@ -690,7 +743,7 @@ def test_a_result_record_that_cannot_be_read_stops_all_deletion(
 def test_a_session_that_was_taken_over_cannot_publish(
     make_trainer: TrainerFactory,
     quick: Config,
-    storage: LocalFolderStorage,
+    storage: Storage,
     publish: Publisher,
     tmp_path: Path,
 ) -> None:
@@ -726,7 +779,7 @@ def test_a_session_that_was_taken_over_cannot_publish(
 def test_a_takeover_that_lands_during_an_upload_still_blocks_the_publish(
     make_trainer: TrainerFactory,
     quick: Config,
-    storage: LocalFolderStorage,
+    storage: Storage,
     publish: Publisher,
 ) -> None:
     """There is no window: the takeover arrives after the old session's last check."""
@@ -759,7 +812,7 @@ def test_a_takeover_that_lands_during_an_upload_still_blocks_the_publish(
 
 
 def test_an_old_session_never_deletes_a_later_holders_folder(
-    make_trainer: TrainerFactory, quick: Config, storage: LocalFolderStorage, publish: Publisher
+    make_trainer: TrainerFactory, quick: Config, storage: Storage, publish: Publisher
 ) -> None:
     trainer = make_trainer(quick)
     train(trainer, 3)
@@ -776,7 +829,7 @@ def test_an_old_session_never_deletes_a_later_holders_folder(
 
 
 def test_fencing_a_run_without_checkpoints_and_the_order_of_epochs(
-    storage: LocalFolderStorage, tmp_path: Path
+    storage: Storage, tmp_path: Path
 ) -> None:
     assert read_latest(storage, RUN) is None
     assert fence(storage, RUN, epoch=3) == Latest(run=RUN, epoch=3, checkpoints=())

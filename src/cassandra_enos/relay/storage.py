@@ -22,6 +22,7 @@ the object again and decides from its content.
 
 import hashlib
 import re
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol, runtime_checkable
@@ -184,6 +185,39 @@ class Reclaimable(Protocol):
 
     def stored_bytes(self) -> int:
         """Bytes the store holds, deleted objects not yet reclaimed included."""
+        ...
+
+
+@dataclass(frozen=True)
+class FileToPut:
+    """One file for ``Batched.put_files``: where it goes, where it is, its checksum."""
+
+    key: str
+    source: Path
+    sha256: str
+
+
+@runtime_checkable
+class Batched(Protocol):
+    """A store in which every write costs something, so several go in one step.
+
+    This is not part of the storage interface. It is a capability a backend
+    may have: on the Hugging Face store every write is a commit, and a
+    checkpoint is four objects. A caller that finds it uses it, and otherwise
+    uses ``put_file`` and ``delete`` one object at a time, with the same
+    result. A local folder gains nothing from it and does not have it.
+    """
+
+    def put_files(self, files: Sequence[FileToPut]) -> None:
+        """Store every file under its key, each verified like ``put_file``.
+
+        All of them or none: if any does not match its checksum, every one of
+        them is removed and ``StorageChecksumError`` is raised.
+        """
+        ...
+
+    def delete_many(self, keys: Sequence[str]) -> None:
+        """Remove the objects. One that does not exist is not an error."""
         ...
 
 

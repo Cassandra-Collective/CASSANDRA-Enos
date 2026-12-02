@@ -301,13 +301,15 @@ uv run pytest tests/test_hf.py tests/test_hub.py tests/test_storecheck.py
   error, and that two such commits cannot both be accepted.
 - That it reports a SHA-256 for a large file, including under Xet storage.
 - Upload and download speed from Colab, and the download allowance.
-- **Rate limits on commits.** A turn makes about eleven commits per
-  checkpoint: about 26 an hour at the default interval, about 130 an hour in
-  the acceptance test. The Hub's documentation says limits on commits exist
-  and does not publish them, and it advises several files per commit. To
-  follow that advice a checkpoint's objects would go into one commit. That
-  needs a way to put several objects at once, beside the five operations,
-  and is the owner's decision.
+- **Rate limits on commits.** As this piece was first built, a turn made
+  about eleven commits per checkpoint: about 26 an hour at the default
+  interval, about 130 an hour in the acceptance test. The Hub's
+  documentation says limits on commits exist and does not publish them, and
+  it advises several files per commit. The owner decided on 2 December 2026
+  to put a checkpoint's objects into one commit. That is built: see
+  [one commit per checkpoint](2026-12-02-relay-one-commit-per-checkpoint.md).
+  A turn now makes five commits per checkpoint. Whether a limit is met is
+  still unknown.
 - That a member's token may squash the history, how long the quota takes to
   follow, and what happens when the quota is reached.
 - Whether a squash can remove a large file another member has uploaded but

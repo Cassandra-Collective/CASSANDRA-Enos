@@ -22,18 +22,26 @@ Publishing is atomic (FR-RLY-03): the files and the manifest are stored
 first, each verified by the backend, and only then is LATEST switched, with a
 conditional put. A session that dies before the switch leaves LATEST on the
 previous checkpoint.
+
+A store in which every write costs something takes the four objects in one
+step, and removes a superseded checkpoint's objects in one step
+(``storage.Batched``). Everything else here is the same on every store. What
+keeps a half-written or half-removed folder harmless is never the order of
+the writes alone: it is that LATEST does not list the folder.
 """
 
 import json
 import re
 import shutil
-from collections.abc import Collection
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 from cassandra_enos.relay.storage import (
+    Batched,
+    FileToPut,
     ObjectNotFoundError,
     Storage,
     StorageChecksumError,
@@ -270,6 +278,24 @@ def fence(storage: Storage, run: str, *, epoch: int) -> Latest:
     raise PublishConflictError(f"LATEST of run {run!r} kept changing; the epoch was not raised")
 
 
+def _store_objects(storage: Storage, files: Sequence[FileToPut]) -> None:
+    """Store a checkpoint's objects: in one step where the store offers it."""
+    if isinstance(storage, Batched):
+        storage.put_files(files)
+        return
+    for item in files:
+        storage.put_file(item.key, item.source, sha256=item.sha256)
+
+
+def _remove_objects(storage: Storage, keys: Sequence[str]) -> None:
+    """Remove objects, in the order given: in one step where the store offers it."""
+    if isinstance(storage, Batched):
+        storage.delete_many(keys)
+        return
+    for key in keys:
+        storage.delete(key)
+
+
 def _write_local(snapshot: Snapshot, folder: Path) -> dict[str, dict[str, Any]]:
     """Write the three files to ``folder`` and return each one's SHA-256 and size."""
     folder.mkdir(parents=True, exist_ok=True)
@@ -360,25 +386,41 @@ def publish_checkpoint(
     folder = scratch / directory
     try:
         files = _write_local(snapshot, folder)
-        for name in CHECKPOINT_FILES:
-            storage.put_file(
-                checkpoint_key(run, directory, name), folder / name, sha256=files[name]["sha256"]
-            )
+        manifest: JsonDict = {
+            "format": CHECKPOINT_FORMAT,
+            "run": run,
+            "step": step,
+            "epoch": epoch,
+            "created_at": datetime.fromtimestamp(now, tz=UTC).isoformat(timespec="seconds"),
+            "files": files,
+        }
+        manifest.update({name: snapshot.state.get(name) for name in _SUMMARY_FIELDS})
+        manifest_bytes = json_to_bytes(manifest)
+        manifest_sha256 = sha256_bytes(manifest_bytes)
+        (folder / MANIFEST_FILE).write_bytes(manifest_bytes)
+        # The manifest is last: where the objects go one at a time, an upload
+        # that stops early never leaves a folder with a manifest in it.
+        _store_objects(
+            storage,
+            [
+                *(
+                    FileToPut(
+                        key=checkpoint_key(run, directory, name),
+                        source=folder / name,
+                        sha256=files[name]["sha256"],
+                    )
+                    for name in CHECKPOINT_FILES
+                ),
+                FileToPut(
+                    key=checkpoint_key(run, directory, MANIFEST_FILE),
+                    source=folder / MANIFEST_FILE,
+                    sha256=manifest_sha256,
+                ),
+            ],
+        )
     finally:
         shutil.rmtree(folder, ignore_errors=True)
 
-    manifest: JsonDict = {
-        "format": CHECKPOINT_FORMAT,
-        "run": run,
-        "step": step,
-        "epoch": epoch,
-        "created_at": datetime.fromtimestamp(now, tz=UTC).isoformat(timespec="seconds"),
-        "files": files,
-    }
-    manifest.update({name: snapshot.state.get(name) for name in _SUMMARY_FIELDS})
-    manifest_sha256 = storage.put(
-        checkpoint_key(run, directory, MANIFEST_FILE), json_to_bytes(manifest)
-    )
     ref = CheckpointRef(
         step=step, epoch=epoch, directory=directory, manifest_sha256=manifest_sha256
     )
@@ -525,14 +567,17 @@ def apply_retention(storage: Storage, run: str, latest: Latest, *, epoch: int) -
         folders.setdefault(key[len(prefix) :].split("/", 1)[0], []).append(key)
 
     deleted: list[str] = []
+    doomed: list[str] = []
     for directory in sorted(folders):
         match = _DIRECTORY.fullmatch(directory)
         if directory in listed or match is None or int(match[2]) > epoch:
             continue
         if protected and _stored_checksum(storage, run, directory) in protected:
             continue
-        # The manifest goes first, so what is left never looks like a whole checkpoint.
-        for key in sorted(folders[directory], key=lambda name: not name.endswith(MANIFEST_FILE)):
-            storage.delete(key)
+        # The manifest goes first, so where objects go one at a time what is
+        # left never looks like a whole checkpoint. LATEST lists none of these
+        # folders, so nothing would load one either way.
+        doomed += sorted(folders[directory], key=lambda name: not name.endswith(MANIFEST_FILE))
         deleted.append(directory)
+    _remove_objects(storage, doomed)
     return tuple(deleted)

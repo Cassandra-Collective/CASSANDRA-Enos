@@ -142,6 +142,7 @@ The job is to make them runnable and to say exactly how to run them.
 | `enos relay check-store` | Tries a store in a scratch folder and reports. It is how the team measures the real repository, since no AI session can |
 | Put on Hugging Face | Writes in place, then verifies against the checksum the Hub reports. An object that fails is removed |
 | Reclaiming storage | Deleted objects count against the quota until the history is squashed. `enos train` squashes after it releases the baton (`relay.compact_after_turn`); `enos relay compact` does it by hand. It is a capability beside the five storage operations, not a sixth |
+| One commit per checkpoint | Decided by the owner on 2 December 2026. `storage.Batched` (`put_files`, `delete_many`) is a second capability beside the five storage operations, and only the Hugging Face store has it. Publishing and retention use it where a store has it. See `docs/implementations/2026-12-02-relay-one-commit-per-checkpoint.md` |
 | Trusting the Hub's conditional write | Not until `check-store` has passed on the real repository. `relay.hub_conditional_write_atomic` is false, so every claim also reads back after 15 seconds |
 | `accept` checkpoint interval | 5 minutes, so the acceptance test uploads about 56 GiB and not 89 |
 | Local-folder backend | Two modes: one with an atomic conditional write, one without, as a shared mounted Drive behaves, so the read-back claim of FR-RLY-06 is tested |
@@ -181,7 +182,9 @@ owner's review:
    test. **Built**, on the same branch; see
    `docs/implementations/2026-12-02-relay-hugging-face-store.md`. It has run
    only against a stand-in. No AI session may run it against the real
-   repository: the tests force the client library offline.
+   repository: the tests force the client library offline. An addition, one
+   commit per checkpoint, is **built** on the same branch; see
+   `docs/implementations/2026-12-02-relay-one-commit-per-checkpoint.md`.
 
 Still to ask the owner, when it starts to block:
 
@@ -189,12 +192,12 @@ Still to ask the owner, when it starts to block:
   member on Colab. Until it has passed, `relay.hub_conditional_write_atomic`
   stays false. Above all: whether two writers at once are refused, the upload
   speed, and whether the 100 GB quota follows a squash quickly enough.
-- Whether a checkpoint's objects should go into one commit. A turn makes
-  about eleven commits per checkpoint, about 130 an hour in the acceptance
-  test. The Hub says limits on commits exist, does not publish them, and
-  advises several files per commit. One commit needs a way to put several
-  objects at once, beside the five storage operations. Put to the owner at
-  the end of piece 5.
+- Whether the Hub's unpublished limit on commits is met. A turn makes five
+  commits per checkpoint, about 60 an hour in the acceptance test.
+- The owner has not yet accepted four additions to `docs/SRS.md` from piece
+  5: the section "The Hugging Face store" (a conditional put is per object
+  and fails as a store failure after five minutes; a checkpoint is one
+  commit, as a second capability), and the new wording of NFR-06 and NFR-07.
 - Whether a pass of `check-store` is enough to set
   `relay.hub_conditional_write_atomic`. Its two-writer line is evidence, not
   proof: see `docs/CHECKPOINT_STORE.md`.
@@ -229,6 +232,11 @@ Notes for whoever builds it:
   retry must be a takeover.
 - `prepare_run` reports when the uncommitted-code or memory override was
   used. FR-TRN-06 and FR-MOD-09 require both to be written to the run log.
+- `tests/test_checkpoint.py` runs every test against both stores, because
+  they take different paths in `relay/checkpoint.py`: a folder stores a
+  checkpoint's objects one at a time, the Hugging Face store in one commit.
+  A new checkpoint test should use the `storage` fixture and nothing that
+  only one of the two has.
 - Time, the device and storage are injected everywhere, so heartbeat ages,
   time budgets and crashes can be tested on a CPU without sleeping.
 - Account labels go through `accounts.validate_account_label`.

@@ -23,6 +23,8 @@ from pathlib import Path
 
 from cassandra_enos.clock import Clock
 from cassandra_enos.relay.storage import (
+    Batched,
+    FileToPut,
     Reclaimable,
     Storage,
     StorageChecksumError,
@@ -225,6 +227,49 @@ def check_store(
                 f"{megabytes / seconds:,.1f} MB per second" if seconds > 0 else "too fast to time"
             )
             checks.append(Check(f"{direction} speed", None, f"{seconds:.1f} seconds, {speed}"))
+
+    # Several objects in one step: the way a checkpoint is stored and removed
+    # on a store that has it. Run before the clean-up, which removes whatever
+    # a failure here leaves behind.
+    if isinstance(storage, Batched):
+        group = [f"{prefix}/group/{name}" for name in ("first", "second", "third")]
+        sizes = [_SMALL_FILE_BYTES, max(size_bytes // 4, _SMALL_FILE_BYTES), _SMALL_FILE_BYTES]
+        sums: dict[str, str] = {}
+
+        def stored_together() -> str | None:
+            files = []
+            try:
+                for key, size in zip(group, sizes, strict=True):
+                    source = scratch / f"{key.rsplit('/', 1)[1]}.upload"
+                    source.write_bytes(os.urandom(size))
+                    sums[key] = sha256_file(source)
+                    files.append(FileToPut(key=key, source=source, sha256=sums[key]))
+                storage.put_files(files)
+            finally:
+                for item in files:
+                    item.source.unlink(missing_ok=True)
+            if storage.list_keys(f"{prefix}/group/") != sorted(group):
+                return f"the listing was {storage.list_keys(f'{prefix}/group/')}"
+            fetched = scratch / "group.download"
+            try:
+                for key in group:
+                    storage.get_file(key, fetched, sha256=sums[key])
+            finally:
+                fetched.unlink(missing_ok=True)
+            return None
+
+        def removed_together() -> str | None:
+            # One of the names does not exist: that must not be an error.
+            storage.delete_many([*group, f"{prefix}/group/never-stored"])
+            left = storage.list_keys(f"{prefix}/group/")
+            return f"{len(left)} object(s) were not removed" if left else None
+
+        megabytes_together = sum(sizes) / 1e6
+        if attempt(
+            f"three files ({megabytes_together:,.1f} MB) are stored in one step and verified",
+            stored_together,
+        ):
+            attempt("several objects are removed in one step", removed_together)
 
     # Delete, and leave nothing behind.
     def clean_up() -> str | None:

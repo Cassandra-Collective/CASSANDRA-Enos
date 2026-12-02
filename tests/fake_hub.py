@@ -7,7 +7,8 @@ behaviour it has is an assumption about that service. They are listed here.
 7 when it is asked to squash. It tries 1 only in a round of its two-writer
 race in which both writers read before either wrote, and it cannot tell
 such a round from another. It does not try 2, 3, 8 or 9: the store does not
-depend on 8 or 9, and treats any failure under 2 as "read again".
+depend on 8 or 9, treats any failure under 2 as "read again", and after a
+commit of several files asks about each file, so that it does not lean on 3.
 ``docs/CHECKPOINT_STORE.md`` says the same for a member:
 
 1. A commit that names a parent is refused unless the head is that parent.
@@ -175,6 +176,18 @@ class FakeHub:
     def commit_count(self) -> int:
         with self._lock:
             return len(self._commits)
+
+    def corrupt(self, path: str) -> None:
+        """Flip one byte of a stored file, with no commit: damage inside the service."""
+        with self._lock:
+            data = bytearray(self._commits[self._head][path])
+            data[len(data) // 2] ^= 0xFF
+            self._commits[self._head][path] = bytes(data)
+
+    def forget(self, path: str) -> None:
+        """Drop a stored file, with no commit: a commit that did not store all it was given."""
+        with self._lock:
+            del self._commits[self._head][path]
 
     def tamper(self, path: str, data: bytes) -> None:
         """Change a stored file behind the store's back, without a commit."""

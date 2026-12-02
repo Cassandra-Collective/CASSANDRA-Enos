@@ -47,6 +47,8 @@ touches nothing under `runs/`. Paste the whole report to the team.
 | a small file is stored from disk and verified | A file kept as a plain git file is verified by its blob id | Stop |
 | a large file is stored from disk and verified | The service reports a SHA-256 for a file in large-file storage | Stop. Checkpoints could not be verified |
 | upload speed, download speed | How long a checkpoint takes | See "Is it fast enough" |
+| three files are stored in one step and verified | Several files go in one commit, which is how a checkpoint is stored, and each is read back | Stop. Checkpoints could not be stored |
+| several objects are removed in one step | Several files leave in one commit, which is how an old checkpoint is removed | Tell the team. Old checkpoints would pile up |
 | objects are deleted, and the scratch folder is left empty | Delete works | Remove `checks/` by hand |
 | the store holds | Bytes held, old versions included | See "Storage" |
 
@@ -144,7 +146,9 @@ the documentation and the library's source.
    error, and the software does not rely on one: it asks for the head again.
 2. That check is atomic: two commits naming the same parent cannot both be
    accepted. **Not stated anywhere.** The race line tests it.
-3. A commit is all or nothing.
+3. A commit is all or nothing. The store does not rely on it for a
+   checkpoint: after the one commit that holds a checkpoint's four objects,
+   it asks the Hub about each of them, and removes all four if one is wrong.
 4. A large file is uploaded before the commit is made, so an interrupted
    upload leaves no commit. This is in the library's source.
 5. The service reports a SHA-256 for a file in large-file storage, including
@@ -157,20 +161,19 @@ Not tested by any command, and unknown:
 
 - Whether a commit that names a parent that was squashed away is refused
   cleanly. The software treats any failure there as "read again".
-- **Rate limits on commits.** A turn makes about eleven commits per
-  checkpoint: one for each of its four objects, one each for LATEST, the
-  heartbeat and the metrics, and one for each object of the checkpoint
-  retention removes. That is about 26 commits an hour at a checkpoint every
-  25 minutes, and about 130 an hour in the acceptance test, at every 5. The
-  Hub's documentation (read on 2 December 2026) says that limits on commits
-  exist and that it does not publish them. It advises several files per
-  commit. For its general request limits it documents an HTTP 429 answer;
-  what a commit limit answers with is not documented. The store treats any
-  failure alike: it waits and tries again, and a save that cannot be made in
-  `relay.save_retry_minutes` fails. If saves fail on the real store with
-  errors about quotas or too many requests, tell the team: the fix is to put
-  a checkpoint's objects into one commit, which is a change for the owner to
-  decide.
+- **Rate limits on commits.** A turn makes five commits per checkpoint: one
+  for its four objects together, one each for LATEST, the heartbeat and the
+  metrics, and one that removes the checkpoint retention no longer keeps.
+  That is about 12 commits an hour at a checkpoint every 25 minutes, and
+  about 60 an hour in the acceptance test, at every 5. A turn makes about
+  seven more for the baton and the run log. The Hub's documentation (read on
+  2 December 2026) says that limits on commits exist and that it does not
+  publish them. It advises several files per commit, which is why a
+  checkpoint is one commit. For its general request limits it documents an
+  HTTP 429 answer; what a commit limit answers with is not documented. The
+  store treats any failure alike: it waits and tries again, and a save that
+  cannot be made in `relay.save_retry_minutes` fails. If saves fail on the
+  real store with errors about quotas or too many requests, tell the team.
 - The download allowance of the free plan. A turn downloads one checkpoint.
 - Whether a squash by one member can remove a large file that another
   member has uploaded but not yet committed. A turn squashes only after it
