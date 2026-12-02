@@ -194,8 +194,8 @@ Decided by the owner on 2 December 2026, each from a multiple-choice question:
   claim, and a claim that brings others is refused.
 - A segment's hours run from claim to release.
 
-Added by the engineer and **waiting for the owner's yes**, because each is
-now a phrase in a requirement:
+Added by the engineer and accepted by the owner on 2 December 2026, after the
+code was written. Each is now a phrase in a requirement:
 
 - **FR-RLY-12: every line ends at the segment's last published checkpoint**,
   read from LATEST, not at the step the trainer reached or the step the last
