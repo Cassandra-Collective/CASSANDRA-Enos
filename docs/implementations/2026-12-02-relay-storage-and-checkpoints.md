@@ -217,8 +217,8 @@ Decided by the owner on 2 December 2026, each from a multiple-choice question:
 - **A branch and a pull request**, so CI gives the Linux result of each piece
   before the owner reviews it.
 
-Added by the engineer and **waiting for the owner's yes**, because each adds
-a sentence to a requirement in `docs/SRS.md`:
+Added by the engineer and accepted by the owner on 2 December 2026, after the
+code was written. Each adds a sentence to a requirement in `docs/SRS.md`:
 
 - **FR-RLY-04: if a result record cannot be read, nothing is deleted.** The
   record that cannot be read may be the one that protects a gate checkpoint.
