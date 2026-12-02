@@ -225,6 +225,35 @@ def test_a_commit_names_its_parent_and_returns_the_new_head(
     assert api.last("create_commit")["parent_commit"] is None
 
 
+def test_a_checkpoint_goes_to_the_library_as_one_commit_and_leaves_as_one(
+    hub: HuggingFaceHub, api: StubApi, tmp_path: Path
+) -> None:
+    """What ``HubStorage.put_files`` and ``delete_many`` send: several files, one call."""
+    names = ["weights", "optimizer", "state.json", "manifest.json"]
+    sources = {}
+    for name in names:
+        sources[f"runs/a/checkpoints/step-1/{name}"] = tmp_path / name
+        (tmp_path / name).write_bytes(name.encode())
+    calls = len(api.calls)
+
+    hub.commit(add=sources, delete=[], parent=None, message="put 4 objects")
+
+    assert len(api.calls) == calls + 1
+    operations = api.calls[-1][1][1]
+    assert [type(operation) for operation in operations] == [CommitOperationAdd] * 4
+    assert [operation.path_in_repo for operation in operations] == list(sources)
+    assert [operation.path_or_fileobj for operation in operations] == [
+        str(source) for source in sources.values()
+    ], "every file is uploaded from disk, none is read into memory here"
+
+    hub.commit(add={}, delete=list(sources), parent=None, message="delete 4 objects")
+
+    assert len(api.calls) == calls + 2
+    operations = api.calls[-1][1][1]
+    assert [type(operation) for operation in operations] == [CommitOperationDelete] * 4
+    assert [operation.path_in_repo for operation in operations] == list(sources)
+
+
 @pytest.mark.parametrize("status", [412, 409, 400, 500], ids=lambda status: f"http-{status}")
 def test_a_refused_commit_is_a_conflict_when_the_head_has_moved_whatever_the_error(
     hub: HuggingFaceHub, api: StubApi, status: int

@@ -47,7 +47,7 @@ touches nothing under `runs/`. Paste the whole report to the team.
 | a small file is stored from disk and verified | A file kept as a plain git file is verified by its blob id | Stop |
 | a large file is stored from disk and verified | The service reports a SHA-256 for a file in large-file storage | Stop. Checkpoints could not be verified |
 | upload speed, download speed | How long a checkpoint takes | See "Is it fast enough" |
-| three files are stored in one step and verified | Several files go in one commit, which is how a checkpoint is stored, and each is read back | Stop. Checkpoints could not be stored |
+| three files are stored in one step and verified | Several files go in one commit, which is how a checkpoint is stored, and each is read back. The largest is a quarter of `--size-mb`, far smaller than a checkpoint | Stop. Checkpoints could not be stored |
 | several objects are removed in one step | Several files leave in one commit, which is how an old checkpoint is removed | Tell the team. Old checkpoints would pile up |
 | objects are deleted, and the scratch folder is left empty | Delete works | Remove `checks/` by hand |
 | the store holds | Bytes held, old versions included | See "Storage" |
@@ -165,7 +165,7 @@ Not tested by any command, and unknown:
   for its four objects together, one each for LATEST, the heartbeat and the
   metrics, and one that removes the checkpoint retention no longer keeps.
   That is about 12 commits an hour at a checkpoint every 25 minutes, and
-  about 60 an hour in the acceptance test, at every 5. A turn makes about
+  about 60 an hour in the acceptance test, at every 5. A turn makes six or
   seven more for the baton and the run log. The Hub's documentation (read on
   2 December 2026) says that limits on commits exist and that it does not
   publish them. It advises several files per commit, which is why a

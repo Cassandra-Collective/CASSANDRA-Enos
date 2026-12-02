@@ -758,13 +758,32 @@ def test_a_relay_on_the_hub_store_matches_an_uninterrupted_run_and_reclaims_its_
         )
 
     relay_store = HubStorage(hub, clock=clock, retry_seconds=60.0)
+    commits_of_turn = {}
     for number, member in enumerate("abcd", start=1):
         started = clock.now()
+        before = len(hub.messages)
         result = turn(relay_store, f"member-{member}", "relay", max_steps=6)
+        commits_of_turn[number] = checkpoint_commits(hub, before)
         assert result.complete is (number == 4)
         assert clock.now() - started >= 15, "the claim was confirmed by reading it back"
         assert hub.squashes == number, "the history is squashed when the turn is over"
         assert hub.commit_count() == 1
+
+    # Every commit of the third turn, which saves one checkpoint and removes
+    # one. Five belong to the checkpoint; the other six are the turn's own.
+    assert commits_of_turn[3] == [
+        "conditional put baton.json",  # the claim
+        "conditional put LATEST",  # the epoch is raised
+        "conditional put baton.json",  # the segment is opened
+        "put 4 objects",  # the checkpoint
+        "conditional put LATEST",  # the checkpoint
+        "delete 4 objects",  # the checkpoint: the one no longer kept
+        "conditional put baton.json",  # the checkpoint: the heartbeat
+        "put segment-e0003.jsonl",  # the checkpoint: the metrics
+        "conditional put baton.json",  # the release
+        "conditional put runlog.jsonl",
+        "conditional put baton.json",  # the run-log line is settled
+    ]
 
     # Each checkpoint was one commit, and each removal of an old one was one.
     kinds = checkpoint_commits(hub)

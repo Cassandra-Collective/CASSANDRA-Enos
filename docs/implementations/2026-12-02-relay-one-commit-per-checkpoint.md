@@ -103,8 +103,9 @@ takes. These two lines are what tries that path on the real store.
 
 ## Mathematical / Statistical Details
 
-Commits per checkpoint, counted from the stand-in's log in
-`tests/test_hf.py`:
+Commits per checkpoint, counted from the stand-in's log. The relay test in
+`tests/test_hf.py` pins every commit of one turn that saves a checkpoint and
+removes one: eleven, of which these five belong to the checkpoint.
 
 | | Before | After |
 | --- | --- | --- |
@@ -116,9 +117,11 @@ Commits per checkpoint, counted from the stand-in's log in
 | **Total** | **11** | **5** |
 
 At a checkpoint every 25 minutes that is 2.4 × 5 = 12 commits an hour, and at
-every 5 minutes, as in the acceptance test, 12 × 5 = 60. A turn makes about
-seven more for the baton and the run log. The Hub's limit is not published,
-so whether 60 an hour is within it is not known.
+every 5 minutes, as in the acceptance test, 12 × 5 = 60. A turn makes six
+more for the baton, the epoch in LATEST and the run log, and one for the
+run's settings on its first turn. The metrics are a commit only when the
+segment has logged something. The Hub's limit is not published, so whether
+60 an hour is within it is not known.
 
 ## Design Decisions
 
@@ -150,13 +153,17 @@ scripts/check.sh
 uv run pytest tests/test_checkpoint.py tests/test_hf.py tests/test_storecheck.py
 ```
 
-- `scripts/check.sh` from Git Bash: 695 passed, 1 skipped (the
+- `scripts/check.sh` from Git Bash: 696 passed, 1 skipped (the
   `torch.compile` test, which needs the C++ compiler on PATH).
 - `tests/test_checkpoint.py`, 80 tests: the 39 tests that were there, on each
   store, and one that shows the two stores take the two paths. Among them: a
   publish that dies at any of five stages, a session that was taken over,
   the same step published twice, damaged and missing objects, retention and
-  gate checkpoints.
+  gate checkpoints. On the Hugging Face store the first four of the five
+  stages are one case, because the four objects are one commit; what can go
+  wrong with that commit is in `tests/test_hf.py`.
+- `tests/test_hub.py`, 13 tests. New: the adapter hands four files from disk
+  to the library in one call, and four removals in one call.
 - `tests/test_hf.py`, 41 tests. New: several files are one commit; one file
   damaged, not listed, or with no checksum reported removes all four; a
   commit the Hub refuses stores none; a removal is one commit and quiet about
@@ -181,7 +188,11 @@ uv run pytest tests/test_checkpoint.py tests/test_hf.py tests/test_storecheck.py
 - Anything against the real repository.
 - That the Hub accepts a commit of two files of more than a gibibyte each
   with two small ones, and how long it takes. The check's three files are
-  far smaller unless `--size-mb` is raised.
+  far smaller: with `--size-mb 256`, as in the notebook, the largest is
+  64 MB. The first real checkpoint is the first time a commit of that size
+  is made.
+- The rehearsal of the acceptance test, on a folder, no longer takes the
+  path the real store takes when a checkpoint is published.
 - What the Hub does with a commit that removes several files, or a file
   that is not there. The code avoids the second by listing first.
 - Whether five commits per checkpoint is within the Hub's limit.
