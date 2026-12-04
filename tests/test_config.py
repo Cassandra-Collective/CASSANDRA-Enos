@@ -87,6 +87,14 @@ def test_the_split_of_hashed_and_unhashed_fields_is_the_agreed_one() -> None:
         "eval.val_interval",
         "eval.val_batch_size",
         "log.log_interval",
+        "relay.retain_checkpoints",
+        "relay.checkpoint_interval_minutes",
+        "relay.stale_after_intervals",
+        "relay.claim_confirm_seconds",
+        "relay.final_save_minutes",
+        "relay.save_retry_minutes",
+        "relay.compact_after_turn",
+        "relay.hub_conditional_write_atomic",
     }
 
 
@@ -175,7 +183,7 @@ def test_invalid_toml_and_missing_files_are_reported(tmp_path: Path) -> None:
 
 
 def test_the_named_configs_exist() -> None:
-    assert {"tiny", "g1", "g2", "enos"} <= set(named_configs())
+    assert {"tiny", "bench", "accept", "g1", "g2", "enos"} <= set(named_configs())
 
 
 @pytest.mark.parametrize(

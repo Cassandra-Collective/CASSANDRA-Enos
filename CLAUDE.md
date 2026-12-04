@@ -95,6 +95,60 @@ The job is to make them runnable and to say exactly how to run them.
 | `torch.compile` | Optional, off by default, not in the config hash. Snapshots always come from the plain model |
 | Pushing | The owner asked for each finished milestone to be pushed to `main` |
 | Checkpoint store (OI-2) | A private Hugging Face repository, built behind the storage interface after the local-folder backend passes the relay tests |
+| Implementation documents | One per reviewed piece of work, in `docs/implementations/`. No `memory/` folder: this file is the project's memory |
+| Checksums in the store | Chained. LATEST names the checkpoint's step and the SHA-256 of its manifest; the manifest names the SHA-256 and size of each file. Get takes the checksum the caller expects. The baton, the run log and LATEST are small JSON read with a version number |
+| Run-log append | Read, add the line, conditional put, retry on a lost race. The five storage operations stay five |
+| Dead sessions (FR-RLY-12) | The baton holds the open segment's details. Whoever next claims or takes over writes the dead session's run-log line, ending at its last checkpoint, with the reason `session_lost` |
+| Taking over (FR-RLY-08) | The baton records a session id beside the label. The holder's own new session may take over at once by the explicit command. Any other member may only when the baton is stale. Every takeover is recorded |
+| Publish guard | The baton carries an epoch that rises with every claim and takeover. A takeover rewrites LATEST with the new epoch, and publishing is a conditional put on LATEST, so a session that was taken over cannot publish. The holder also re-reads the baton first |
+| Retention (FR-RLY-04) | The last two verified checkpoints, plus every checkpoint named by a result record in the store that carries a pass line. Evaluation writes its result record to `runs/<run>/results/` as well as to a local file. The store layout also gains `runs/<run>/config.json` and `runs/<run>/metrics/` |
+| When verification fails | If a result record cannot be read, retention deletes nothing (FR-RLY-04). If no retained checkpoint passes verification, training is refused and the run is never started again from nothing (FR-RLY-10). The owner accepted both sentences in the SRS on 2 December 2026 |
+| Commit check on resume (FR-RLY-09) | Passes when the commit is the same, or when nothing under `src/`, in `uv.lock`, or in the parts of `pyproject.toml` that decide what is installed and built differs between the checkpoint's commit and the local one. Otherwise refused unless explicitly overridden; the override is written to the run log with both commits |
+| PyTorch version during a run | A segment is refused when `torch.__version__` differs from the run's. An explicit override is written to the run log with both versions |
+| Gate-run guard (FR-RLY-18) | `enos train` enforces it with no override. For a config that names G1 to G4, the first segment needs an acceptance record in the repository, committed by a member after the real test on Colab, for this commit or an earlier one with no later change under `src/`, in `uv.lock`, or in the parts of `pyproject.toml` that decide what is installed and built. The CPU test in CI never counts |
+| Acceptance tolerance (NFR-01, NFR-02) | The test measures its own spread: five uninterrupted runs, seeds 0 to 4, and the tolerance is the highest final validation loss minus the lowest. The relay and the mixed-GPU relay use seed 0. Seed 0 is also run twice uninterrupted and that difference is reported |
+| Acceptance run | A new `accept` config: the depth-12 benchmark model on the synthetic corpus, with a step count set from the G0 numbers so one run takes about ten minutes on an L4 |
+| Mixed-GPU relay (FR-RLY-17) | L4 and A100, both bf16, so the config is the same as the uninterrupted run's. A relay with a T4 is added only if G0 shows the team will train on T4s |
+| L4-hours (FR-EVL-06, NFR-15) | Wall-clock hours on L4 cards only. Hours on every type are reported by type, and compute units are the total across types. No conversion |
+| `eval` in milestone 4 | Validation loss only, through a read-only view of the store that can write nothing but result records |
+| Checkpoint folders | Named `step-<n>-e<epoch>`, so a session that was taken over can never write into the new holder's folder |
+| Where milestone 4 is built | On the branch `milestone-4-relay` with one pull request, so CI gives the Linux result of each piece. The owner merges at the end of the milestone |
+| Claim read-back (FR-RLY-06) | On a store without an atomic conditional write a claim or takeover is confirmed by reading the baton back after `relay.claim_confirm_seconds`, 15 by default |
+| Checkpoint interval (FR-RLY-02) | 25 minutes by default, so a baton is stale after 75 |
+| Burn rate (FR-RLY-12) | Required for every segment, as for the benchmark. 0 on a CPU |
+| A segment's hours | From claiming the baton to releasing it, so fetching and uploading checkpoints are counted. Tokens per second stays the trainer's own figure. A lost session is counted to its last heartbeat and flagged, and its end step is the last checkpoint it published |
+| Epoch in LATEST | Raised by every claim, not only by a takeover |
+| Where a segment ends (FR-RLY-12, FR-RLY-15) | At its last published checkpoint, read from LATEST, for a normal and a lost line alike. A run is complete only when the checkpoint of its last step is published. The owner accepted both phrases in the SRS on 2 December 2026 |
+| Run identity (FR-RLY-05) | The baton fixes the run's config hash, seed and total steps at the first claim. A claim that brings others is refused |
+| A save the store refuses (FR-RLY-02) | Retried for `relay.save_retry_minutes` (5, proposed). A periodic save that still fails does not stop training; two in a row do. The baton is released with `publish_failed` |
+| When the resume checks run (FR-RLY-09) | Before the claim, so a refusal changes nothing in the store, and again on the checkpoint that was loaded. That later refusal releases the baton and leaves an empty line marked `refused` |
+| Time budget (FR-RLY-14) | `--hours` is required. Training stops `relay.final_save_minutes` (15) before it |
+| `enos relay takeover` and `release` | Both take the baton over and free it at once, without training. `release` is for the caller's own baton; `takeover` also for another member's once stale. `enos train --takeover` takes over and trains |
+| After a non-finite loss (FR-TRN-08) | The next turn is refused until the run has a newer checkpoint, unless `--resume-after-non-finite` is given, which is recorded |
+| An error while training | The baton is released with the reason `error`, and the error is raised again |
+| Acceptance record (FR-RLY-16 to 18) | `enos relay accept` writes it under `registry/relay_acceptance/` for a member to commit. The gate-run guard needs both relays within the range, every run on a GPU, and no change under `src/`, in `uv.lock`, or in the parts of `pyproject.toml` that decide what is installed and built since |
+| A run's gate | Recorded by its first segment. A later segment that names another gate is refused, and a gate's pass line judges only a run started for that gate, so `--set meta.gate=` cannot sidestep the gate-run guard. The owner accepted this in FR-RLY-18, and the progress-based guard in FR-TRN-08, on 2 December 2026 |
+| Burn rate on a GPU | Must be greater than zero. Zero is for a CPU only |
+| Which records protect a checkpoint (FR-RLY-04) | Only a result record that carries a pass line |
+| Store for the real acceptance test | The Hugging Face store, after piece 5. The notebooks take any store named by `ENOS_STORE`. A one-account rehearsal on Colab's own disk comes first and does not count as the test |
+| `accept` step count | 1,200, a guess: nobody has measured a GPU. A member sets it once from the rehearsal, with the notebook's `SEGMENT_STEPS`, in one commit before the test |
+| What counts as a code change | Anything under `src/`, anything in `uv.lock`, and the parts of `pyproject.toml` that decide what is installed and built: dependencies, dependency groups, uv settings, build system. Linter, type-checker and test settings in that file do not count. `provenance.result_code_differs` is the one definition, used by the resume check, the gate-run guard and evaluation |
+| PyTorch build tag | Only the release counts (2.10.0). The build tag (`+cu126`) does not; the full string is still written in every run-log line |
+| Evaluating code (FR-EVL-06) | A result record names the commit that evaluated. Evaluation is refused when the code that affects results differs from the training commit, unless overridden, and the record then says so |
+| Notebooks | `relay_turn.ipynb` for a turn and nothing else; `relay_acceptance.ipynb` for a member's part of the acceptance test |
+| Checkpoint repository | `cassandra-collective/enos-checkpoints`, a private model repository on Hugging Face. The organisation is on the free plan: 100 GB of private storage by the Hub's documentation |
+| Token (NFR-07) | The Colab secret and the environment variable are both named `HF_TOKEN`. The client library reads it. The project's code never handles a token, and a notebook copies the secret to the environment without printing it |
+| `huggingface_hub` | A normal dependency, 2.5.0 in the lock file. No test uses the network: `tests/conftest.py` forces the library offline |
+| `enos relay check-store` | Tries a store in a scratch folder and reports. It is how the team measures the real repository, since no AI session can |
+| Put on Hugging Face | Writes in place, then verifies against the checksum the Hub reports. An object that fails is removed |
+| Reclaiming storage | Deleted objects count against the quota until the history is squashed. `enos train` squashes after it releases the baton (`relay.compact_after_turn`); `enos relay compact` does it by hand. It is a capability beside the five storage operations, not a sixth |
+| One commit per checkpoint | Decided by the owner on 2 December 2026. `storage.Batched` (`put_files`, `delete_many`) is a second capability beside the five storage operations, and only the Hugging Face store has it. Publishing and retention use it where a store has it. See `docs/implementations/2026-12-02-relay-one-commit-per-checkpoint.md` |
+| SRS wording from piece 5 | The owner accepted all four additions on 2 December 2026: on the Hugging Face store a conditional put is per object and fails as a store failure after five minutes; a checkpoint is one commit; NFR-06 names the quota and the squash after every turn; NFR-07 says the client library reads `HF_TOKEN` and the project's code never handles a token |
+| Trusting the Hub's conditional write | Not until `check-store` has passed on the real repository. `relay.hub_conditional_write_atomic` is false, so every claim also reads back after 15 seconds |
+| `accept` checkpoint interval | 5 minutes, so the acceptance test uploads about 56 GiB and not 89 |
+| Local-folder backend | Two modes: one with an atomic conditional write, one without, as a shared mounted Drive behaves, so the read-back claim of FR-RLY-06 is tested |
+| Relay test in CI | A four-segment relay on a CPU in fp32 must be bit-identical to an uninterrupted run, and the five-seed comparison of the real test also runs, with the tiny model |
+| Checkpoint writing | The safetensors library writes the tensors straight to files, with no serialised copy in memory (measured: 1 MiB extra for 256 MiB). Each file is then hashed by reading it back in chunks. The trainer's snapshot is the one copy of the state in host memory |
 
 ## Where the work stands
 
@@ -104,55 +158,86 @@ benchmark. `docs/TRACEABILITY.md` has the status of every requirement.
 Everything was run on a CPU only. The G0 notebook has not yet been run on
 Colab by anyone.
 
-**Next: milestone 4, the relay** (FR-RLY-01 to 18, with NFR-01, 02, 05, 09,
-12, 15). The storage interface with a local-folder backend, checkpoints,
-baton, heartbeat and takeover, resume checks, the run log, the one-command
-relay turn with its notebook, the relay acceptance test in CI, written steps
-for the real one on Colab, and then the Hugging Face backend.
+**Now: milestone 4, the relay** (FR-RLY-01 to 18, with NFR-01, 02, 05, 09,
+12, 15). The owner answered the open questions on 2 December 2026; the answers
+are in the table above. Where an answer changes a requirement, `docs/SRS.md`
+is updated in the same commit as the code that implements it.
 
-Put these to the owner as multiple-choice questions before building. None is
-decided yet:
+The milestone is built in five pieces. Stop after each one and wait for the
+owner's review:
 
-1. **Acceptance tolerance.** NFR-01 and NFR-02 use the seed spread "measured
-   at G1", but FR-RLY-18 needs the acceptance test before G1. The test has to
-   measure its own spread: how many seeds, which statistic, and how large the
-   small acceptance run is.
-2. **Commit check on resume (FR-RLY-09).** An exact match blocks a months-long
-   run on any commit to the repository. Options: the turn checks out the run's
-   commit; an override that is recorded in the run log.
-3. **Dead sessions (FR-RLY-12, FR-RLY-08).** A session that dies cannot write
-   its run-log line. Who writes it, and may a member retake their own baton?
-   A slow session that was taken over must also be stopped from publishing a
-   checkpoint (a check of the baton before each publish).
-4. **PyTorch version changing during a run.** Colab images change. Refuse,
-   warn, or record only.
-5. **Mixed-GPU relay (FR-RLY-17).** Which GPU types. A T4 computes in fp16, so
-   a mix that includes it needs `train.allow_mixed_precision`.
-6. **L4-hours (FR-EVL-06, NFR-15).** What the figure means for segments on
-   other GPU types. Result records currently hold hours per GPU type and
-   count `l4_hours` on L4 cards only.
-7. **Hugging Face store.** The repository name, the name of the Colab secret
-   that holds each member's token, and adding the client library as a
-   dependency. Its `parent_commit` conditional write was read in old
-   documentation only; the storage quota and whether deleted checkpoints keep
-   counting are unconfirmed.
-8. **Storage interface details.** "Get verifies against its manifest" does not
-   fit the baton, the run log or LATEST, and the run log needs an append that
-   is not one of the five operations. The store layout also needs places for
-   the run's resolved config, metrics and result records.
-9. **Retention against evaluation (FR-RLY-04, FR-EVL-07).** Gate checkpoints
-   must be kept, but evaluation may only write result records. Retention can
-   read those records.
-10. **Gate-run guard (FR-RLY-18).** Whether the train command enforces it.
+1. The storage interface, the local-folder backend and checkpoints: atomic
+   write, chained checksums, retention, fallback. **Built**, on the branch
+   `milestone-4-relay`; see
+   `docs/implementations/2026-12-02-relay-storage-and-checkpoints.md`.
+2. The baton, the run log and accounting. **Built**, on the same branch; see
+   `docs/implementations/2026-12-02-relay-baton-and-run-log.md`.
+3. `enos train`, `enos relay`, `enos eval`, the resume checks and the relay
+   acceptance test on a CPU in CI. **Built**, on the same branch; see
+   `docs/implementations/2026-12-02-relay-turn-and-commands.md`.
+4. The relay notebook and the written steps for the real acceptance test on
+   Colab, including the mixed-GPU relay. **Built**, on the same branch; see
+   `docs/implementations/2026-12-02-relay-notebooks-and-colab-steps.md`.
+   Nothing in it has been opened on Colab.
+5. The Hugging Face backend, only after the local backend passes every relay
+   test. **Built**, on the same branch; see
+   `docs/implementations/2026-12-02-relay-hugging-face-store.md`. It has run
+   only against a stand-in. No AI session may run it against the real
+   repository: the tests force the client library offline. An addition, one
+   commit per checkpoint, is **built** on the same branch; see
+   `docs/implementations/2026-12-02-relay-one-commit-per-checkpoint.md`.
+
+All five pieces are built and reviewed. Milestone 4 is finished as far as an
+AI session can take it: the owner merges the pull request, and the team runs
+the store check, the rehearsal and the real acceptance test on Colab.
+
+Still to ask the owner, when it starts to block:
+
+- The report of `enos relay check-store` on the real repository, run by a
+  member on Colab. Until it has passed, `relay.hub_conditional_write_atomic`
+  stays false. Above all: whether two writers at once are refused, the upload
+  speed, and whether the 100 GB quota follows a squash quickly enough.
+- Whether the Hub's unpublished limit on commits is met. A turn makes five
+  commits per checkpoint, about 60 an hour in the acceptance test.
+- Whether a pass of `check-store` is enough to set
+  `relay.hub_conditional_write_atomic`. Its two-writer line is evidence, not
+  proof: see `docs/CHECKPOINT_STORE.md`.
+- What a fresh Colab runtime prints for `torch.__version__`. The 2.10.0 pin is
+  unconfirmed against today's Colab.
+- Whether the G0 notebook worked when a member ran it, and what the
+  rehearsal of the acceptance test showed: tokens per second, memory, the
+  GPU's name, whether the stop button stops cleanly, and whether the same
+  seed twice differs by less than five seeds do.
 
 Notes for whoever builds it:
 
-- The trainer already hands a `Snapshot` to a checkpoint hook and restores
-  from one; `Snapshot.to_files()` gives the three checkpoint files as bytes.
-  For the flagship, write tensors straight to files instead, because a
-  snapshot plus its serialised copy would need about 17 GB of host RAM.
+- `run_turn` in `relay/turn.py` is the whole turn, and `enos train` only
+  parses arguments for it. A notebook should call the command, not rebuild
+  the steps.
+- On a laptop a long check can appear to hang when the machine sleeps. The
+  clock jumps and the tests go on afterwards. It happened twice on
+  2 December 2026.
+
+- The trainer hands a `Snapshot` to a checkpoint hook and restores from one.
+  `relay/checkpoint.py` publishes a snapshot to the store and loads one back,
+  with fallback. The hook that joins the two, under the baton, is piece 3.
+- Run-log lines reach the log only through the baton: `release` puts the
+  finished line into the baton and `settle` writes it. Do not append to the
+  run log from a holder. After a fallback, pass the rejected checksums as
+  `drop` to the next publish and call `amend_segment` with the real start
+  step; piece 3 must test both.
+- The order for every checkpoint is `require_holder`, then
+  `publish_checkpoint`, then `heartbeat`. A segment ends, for the run log and
+  for completion, at its last published checkpoint, so `release` takes no
+  step from the trainer. If a claim fails after the baton was written, the
+  retry must be a takeover.
 - `prepare_run` reports when the uncommitted-code or memory override was
   used. FR-TRN-06 and FR-MOD-09 require both to be written to the run log.
+- `tests/test_checkpoint.py` runs every test against both stores, because
+  they take different paths in `relay/checkpoint.py`: a folder stores a
+  checkpoint's objects one at a time, the Hugging Face store in one commit.
+  A new checkpoint test should use the `storage` fixture and nothing that
+  only one of the two has.
 - Time, the device and storage are injected everywhere, so heartbeat ages,
   time budgets and crashes can be tested on a CPU without sleeping.
 - Account labels go through `accounts.validate_account_label`.
@@ -180,11 +265,14 @@ change the pin, edit both groups in `pyproject.toml`, run `uv lock`, and update
 ## Layout
 
 ```
-docs/                 ROADMAP, SRS, diagrams, TRACEABILITY, G0_BENCHMARK
+docs/                 ROADMAP, SRS, diagrams, TRACEABILITY, G0_BENCHMARK, RELAY_TURN,
+                      RELAY_ACCEPTANCE, CHECKPOINT_STORE
 docs/implementations/ one document per reviewed piece of work, and its template
-configs/              named configs: tiny (tests), bench (G0), g1, g2, enos (provisional)
-notebooks/            g0_benchmark.ipynb; committed without outputs
-registry/             benchmark_log.jsonl, the shared benchmark log
+configs/              named configs: tiny (tests), bench (G0), accept (the relay
+                      acceptance test), g1, g2, enos (provisional)
+notebooks/            g0_benchmark, relay_turn, relay_acceptance; committed without outputs
+registry/             benchmark_log.jsonl, the shared benchmark log; relay_acceptance/,
+                      the acceptance records the gate-run guard reads
 data/synthetic-english/  the small generated corpus that tests train on
 src/cassandra_enos/
   config.py           schema, TOML loading, canonical hash
@@ -195,11 +283,17 @@ src/cassandra_enos/
   trainer.py          the one trainer
   run.py              everything checked before a run may start
   state.py            tensors and JSON for checkpoints, no pickle
-  eval/               validation loss, pass lines, result records
+  relay/              storage interface, local-folder backend, checkpoints in the store,
+                      baton, run log, accounting, resume checks, the relay turn,
+                      the acceptance record and the gate-run guard, the
+                      Hugging Face store (hub.py is the only code that talks
+                      to Hugging Face) and the store check
+  eval/               validation loss, pass lines, result records, evaluating a run
   bench.py            the G0 benchmark: a batch-size sweep driving the trainer
   accounts.py         account labels; an email address is refused
   device.py, provenance.py, clock.py, metrics.py, cli.py
-tests/                CPU tests, one file per module
+tests/                CPU tests, one file per module; fake_hub.py stands in for
+                      Hugging Face
 tools/                make_synthetic_corpus.py, colab_install.py
 scripts/              check.sh, secret_scan.sh
 .github/workflows/    CI

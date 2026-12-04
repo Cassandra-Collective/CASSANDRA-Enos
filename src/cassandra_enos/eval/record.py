@@ -55,6 +55,13 @@ class ResultRecord:
     val_tokens: int = 0
     pass_line: PassLineReference | None = None
     passed: bool | None = None
+    # The device and the precision the evaluation itself ran in. Two losses
+    # are only comparable when these agree.
+    eval_gpu_type: str = ""
+    eval_precision: str = ""
+    # The commit of the code that evaluated. ``code_commit`` above is the one
+    # the checkpoint was trained on.
+    eval_code_commit: str = ""
     # True when the result rests on one seed (FR-EVL-08). Derived from seeds.
     single_seed: bool = field(default=False)
     schema: int = RECORD_SCHEMA
@@ -104,6 +111,9 @@ def build_result_record(
     val_tokens: int = 0,
     pass_line: PassLine | None = None,
     pass_line_commit: str = "",
+    eval_gpu_type: str = "",
+    eval_precision: str = "",
+    eval_code_commit: str = "",
 ) -> ResultRecord:
     """Assemble a record, deriving pass or fail and the single-seed label."""
     reference: PassLineReference | None = None
@@ -150,5 +160,8 @@ def build_result_record(
         val_tokens=val_tokens,
         pass_line=reference,
         passed=passed,
+        eval_gpu_type=eval_gpu_type,
+        eval_precision=eval_precision,
+        eval_code_commit=eval_code_commit,
         single_seed=len(set(seeds)) == 1,
     )

@@ -13,6 +13,7 @@ authors = [{ name = "The Cassandra Enos Authors" }]
 # groups below. The project is always run from a git checkout (a run records
 # its code commit), never from a published wheel.
 dependencies = [
+    "huggingface-hub>=2.5.0",
     "numpy>=2.0",
     # Weights and optimizer state are stored without pickle (NFR-09).
     "safetensors>=0.6",
@@ -76,6 +77,10 @@ select = [
     "PTH", # pathlib over os.path
     "RUF", # ruff's own rules
 ]
+
+[tool.ruff.lint.per-file-ignores]
+# A notebook's shell commands are written out in full, one per line.
+"notebooks/*.ipynb" = ["E501"]
 
 [tool.mypy]
 python_version = "3.12"

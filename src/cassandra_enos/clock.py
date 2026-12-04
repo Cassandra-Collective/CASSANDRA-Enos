@@ -18,6 +18,10 @@ class Clock(Protocol):
         """A clock that never goes backwards. Used for durations."""
         ...
 
+    def sleep(self, seconds: float) -> None:
+        """Wait. Used where the relay must give another session time to be seen."""
+        ...
+
 
 class SystemClock:
     def now(self) -> float:
@@ -25,6 +29,9 @@ class SystemClock:
 
     def monotonic(self) -> float:
         return time.monotonic()
+
+    def sleep(self, seconds: float) -> None:
+        time.sleep(seconds)
 
 
 class FakeClock:
@@ -38,6 +45,10 @@ class FakeClock:
 
     def monotonic(self) -> float:
         return self._now
+
+    def sleep(self, seconds: float) -> None:
+        """Waiting only moves this clock forward. Nothing really waits."""
+        self.advance(seconds)
 
     def advance(self, seconds: float) -> None:
         if seconds < 0:

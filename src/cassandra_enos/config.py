@@ -252,6 +252,59 @@ class LogConfig:
         _require(self.log_interval >= 1, "log.log_interval must be at least 1")
 
 
+@dataclass(frozen=True)
+class RelayConfig:
+    """How a run is kept in the checkpoint store. None of it changes the result."""
+
+    # Verified checkpoints kept besides those a gate result was measured on
+    # (FR-RLY-04; the SRS proposes two).
+    retain_checkpoints: int = unhashed(2)
+    # A checkpoint is written this often, and at the end of each segment
+    # (FR-RLY-02 asks for 20 to 30 minutes).
+    checkpoint_interval_minutes: float = unhashed(25.0)
+    # A baton whose heartbeat is older than this many checkpoint intervals is
+    # stale (FR-RLY-07; the SRS proposes three).
+    stale_after_intervals: int = unhashed(3)
+    # On a store without an atomic conditional write, a claim is confirmed by
+    # reading the baton back after this long (FR-RLY-06).
+    claim_confirm_seconds: float = unhashed(15.0)
+    # Training stops this long before a segment's time budget ends, to leave
+    # room for the last checkpoint to be written and uploaded (FR-RLY-14).
+    final_save_minutes: float = unhashed(15.0)
+    # A save that fails because the store fails is retried for this long
+    # (proposed).
+    save_retry_minutes: float = unhashed(5.0)
+    # After a turn has released the baton, reclaim the space that deleted
+    # checkpoints still hold, on a store that needs it (the Hugging Face store).
+    compact_after_turn: bool = unhashed(True)
+    # Whether a baton claim may rely on the Hugging Face store's conditional
+    # write alone. False until `enos relay check-store` has passed on the real
+    # repository; a claim is then also confirmed by reading it back (FR-RLY-06).
+    hub_conditional_write_atomic: bool = unhashed(False)
+
+    def __post_init__(self) -> None:
+        _require(self.retain_checkpoints >= 1, "relay.retain_checkpoints must be at least 1")
+        _require(
+            self.checkpoint_interval_minutes > 0.0,
+            "relay.checkpoint_interval_minutes must be positive",
+        )
+        _require(self.stale_after_intervals >= 1, "relay.stale_after_intervals must be at least 1")
+        _require(
+            self.claim_confirm_seconds >= 0.0, "relay.claim_confirm_seconds must not be negative"
+        )
+        _require(self.final_save_minutes >= 0.0, "relay.final_save_minutes must not be negative")
+        _require(self.save_retry_minutes >= 0.0, "relay.save_retry_minutes must not be negative")
+
+    @property
+    def checkpoint_interval_seconds(self) -> float:
+        return self.checkpoint_interval_minutes * 60.0
+
+    @property
+    def stale_after_seconds(self) -> float:
+        """How old a heartbeat may be before the baton is stale."""
+        return self.stale_after_intervals * self.checkpoint_interval_seconds
+
+
 def _coerce(section: str, name: str, expected: type, value: Any) -> Any:
     where = f"{section}.{name}"
     if expected is bool:
@@ -302,6 +355,7 @@ class Config:
     schedule: ScheduleConfig
     eval: EvalConfig
     log: LogConfig
+    relay: RelayConfig
 
     def __post_init__(self) -> None:
         if self.meta.status == "ready":
