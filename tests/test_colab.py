@@ -44,6 +44,7 @@ VARIABLES = {
     "SEGMENT_STEPS": "250",
     "RECORD_DIR": "/content/relay_acceptance",
     "MIXED_ARG": "--mixed accept-mixed",
+    "COMPILED_ARG": "--compiled accept-compiled --compiled-relay accept-compiled-relay",
     "TEST": "accept",
     "UNITS_SPENT": "0.0",
     "SMOKE_FLAG": "--smoke",
@@ -295,6 +296,75 @@ def code_cells(notebook: Path) -> list[list[str]]:
     ]
 
 
+# The card check (the owner's decision of 5 December 2026)
+
+
+def card_check(notebook: Path) -> list[str]:
+    """The lines of a notebook's card check: from its comment to the end of the cell."""
+    (cell,) = [cell for cell in code_cells(notebook) if any("EXPECT_GPU =" in x for x in cell)]
+    start = next(i for i, line in enumerate(cell) if line.startswith("# The card check."))
+    return cell[start:]
+
+
+def run_card_check(
+    notebook: Path, monkeypatch: pytest.MonkeyPatch, chosen: str, connected: str | None
+) -> None:
+    """Execute the check as the notebook would, with a stand-in for nvidia-smi."""
+    import shutil
+
+    monkeypatch.setattr(shutil, "which", lambda name: None if connected is None else name)
+    monkeypatch.setattr(
+        subprocess,
+        "run",
+        lambda *args, **kwargs: subprocess.CompletedProcess(args, 0, f"{connected}\n", ""),
+    )
+    namespace = {"EXPECT_GPU": chosen, "re": re, "shutil": shutil, "subprocess": subprocess}
+    exec("\n".join(card_check(notebook)), namespace)
+
+
+@pytest.mark.parametrize("notebook", [PROBE, TURN, ACCEPTANCE], ids=lambda path: path.name)
+def test_a_notebook_stops_when_colab_connected_another_card(
+    notebook: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Colab connects an L4 when the chosen card is not available, and charges for it.
+
+    The check is the first code cell, before the install, and its setting is
+    empty until the member fills it in.
+    """
+    cells = code_cells(notebook)
+    assert any(line.startswith("# The card check.") for line in cells[0])
+    assert 'EXPECT_GPU = ""' in cells[0]
+    assert not any(line.startswith(("!", "%")) for line in cells[0]), "it installs nothing"
+
+    # The cards as Colab named them on 5 December 2026, and the chosen card.
+    for chosen, connected in (
+        ("L4", "NVIDIA L4"),
+        ("l4", "NVIDIA L4"),
+        ("T4", "Tesla T4"),
+        ("A100", "NVIDIA A100-SXM4-40GB"),
+        ("RTX PRO 6000", "NVIDIA RTX PRO 6000 Blackwell Server Edition"),
+    ):
+        run_card_check(notebook, monkeypatch, chosen, connected)
+        assert f"This runtime's GPU: {connected}" in capsys.readouterr().out
+
+    refused: tuple[tuple[str, str | None], ...] = (
+        # What happened on 5 December 2026: an L4 in place of the A100 and of the G4.
+        ("A100", "NVIDIA L4"),
+        ("RTX PRO 6000", "NVIDIA L4"),
+        ("L4", "Tesla T4"),
+        # A name that only contains the chosen one is another card.
+        ("L4", "NVIDIA L40S"),
+        # No GPU at all.
+        ("L4", None),
+        ("L4", ""),
+    )
+    for chosen, missing in refused:
+        with pytest.raises(AssertionError, match="Disconnect and delete this runtime now"):
+            run_card_check(notebook, monkeypatch, chosen, missing)
+    with pytest.raises(AssertionError, match="Set EXPECT_GPU"):
+        run_card_check(notebook, monkeypatch, "", "NVIDIA L4")
+
+
 # The relay notebooks (NFR-12, FR-RLY-16, FR-RLY-17)
 
 
@@ -332,17 +402,25 @@ def test_the_turn_notebook_names_the_store_once_for_every_command() -> None:
 
 
 def test_the_acceptance_notebook_trains_the_runs_the_test_is_made_of() -> None:
-    """Five seeds, the same seed again, a relay and a mixed relay (FR-RLY-16, 17)."""
+    """Five seeds, the same seed again, a relay, the two compiled runs, and the
+    optional mixed relay (FR-RLY-16, 17)."""
     trains = [c for c in enos_commands(ACCEPTANCE) if c.command == "train"]
     assert all(c.config == "accept" for c in trains)
     assert all(not (c.takeover or c.allow_dirty or c.allow_code_change) for c in trains)
     by_run = {c.run: c for c in trains}
-    assert list(by_run) == [*SEED_RUNS, "accept-repeat", "accept-relay", "accept-mixed"]
+    others = ["accept-repeat", "accept-compiled", "accept-relay", "accept-compiled-relay"]
+    assert list(by_run) == [*SEED_RUNS, *others, "accept-mixed"]
     assert [by_run[run].seed for run in SEED_RUNS] == [0, 1, 2, 3, 4]
-    assert all(by_run[run].seed == 0 for run in ("accept-repeat", "accept-relay", "accept-mixed"))
+    assert all(by_run[run].seed == 0 for run in (*others, "accept-mixed"))
     # The uninterrupted runs have no step limit; a relay segment is a quarter of the run.
-    assert all(by_run[run].max_steps is None for run in (*SEED_RUNS, "accept-repeat"))
-    assert by_run["accept-relay"].max_steps == by_run["accept-mixed"].max_steps == 250
+    uninterrupted = (*SEED_RUNS, "accept-repeat", "accept-compiled")
+    assert all(by_run[run].max_steps is None for run in uninterrupted)
+    relays = ("accept-relay", "accept-compiled-relay", "accept-mixed")
+    assert all(by_run[run].max_steps == 250 for run in relays)
+    # torch.compile for the two compiled runs and for nothing else: the runs that
+    # set and use the tolerance must be plain, or the comparison refuses them.
+    compiled = {run for run, command in by_run.items() if command.compile}
+    assert compiled == {"accept-compiled", "accept-compiled-relay"}
     # The notebook's own value is a quarter of the config's steps. Whoever changes
     # one must change the other in the same commit.
     (setting,) = [line for line in code_lines(ACCEPTANCE) if line.startswith("SEGMENT_STEPS =")]
@@ -362,26 +440,40 @@ def test_the_acceptance_notebook_evaluates_and_compares_exactly_those_runs() -> 
         "accept-mixed",
         "accept-repeat",
     )
+    assert (accept.compiled, accept.compiled_relay) == (
+        "accept-compiled",
+        "accept-compiled-relay",
+    )
     # The record is written outside the checkout, which must stay clean.
     assert accept.out_dir == "/content/relay_acceptance"
     lines = code_lines(ACCEPTANCE)
-    assert 'MIXED_ARG = "" if REHEARSAL else f"--mixed {TEST}-mixed"' in lines
+    # The mixed relay is not required, and is left out unless it was run.
+    assert "MIXED = False" in lines
+    assert 'MIXED_ARG = f"--mixed {TEST}-mixed" if MIXED else ""' in lines
+    # The compiled runs are part of the test unless they could not be made.
+    assert "COMPILED = True" in lines
+    both = "--compiled {TEST}-compiled --compiled-relay {TEST}-compiled-relay"
+    assert f'    f"{both}" if COMPILED else ""' in lines
 
 
 def test_a_test_that_must_be_started_again_gets_new_run_names() -> None:
     """An interrupted uninterrupted run cannot be used, and nothing deletes a run."""
     lines = code_lines(ACCEPTANCE)
     assert 'TEST = "accept"' in lines
-    assert 'MIXED_ARG = "" if REHEARSAL else f"--mixed {TEST}-mixed"' in lines
     named = [line for line in lines if line.startswith("!enos") and "--run" in line]
-    assert len(named) == 20
+    assert len(named) == 26
     assert all("--run {TEST}-" in line for line in named), "every run carries the test's name"
     (accept,) = [line for line in lines if line.startswith("!enos relay accept")]
     assert "accept-" not in accept, "the comparison names its runs by the test's name too"
     assert accept.count("{TEST}-") == 7
 
     # With another name, every command still parses and names another set of runs.
-    again = dict(VARIABLES, TEST="accept2", MIXED_ARG="--mixed accept2-mixed")
+    again = dict(
+        VARIABLES,
+        TEST="accept2",
+        MIXED_ARG="--mixed accept2-mixed",
+        COMPILED_ARG="--compiled accept2-compiled --compiled-relay accept2-compiled-relay",
+    )
     parser = cli.build_parser()
     runs: set[str] = set()
     for line in lines:
@@ -389,9 +481,10 @@ def test_a_test_that_must_be_started_again_gets_new_run_names() -> None:
             filled = re.sub(r"\{(\w+)\}", lambda match: again[match.group(1)], line[1:])
             arguments = parser.parse_args(shlex.split(filled)[1:])
             runs.update(getattr(arguments, "seeds", None) or [])
-            if getattr(arguments, "run", None):
-                runs.add(arguments.run)
-    assert len(runs) == 8
+            for name in ("run", "compiled", "compiled_relay", "mixed"):
+                if getattr(arguments, name, None):
+                    runs.add(getattr(arguments, name))
+    assert len(runs) == 10
     assert all(run.startswith("accept2-") for run in runs)
 
 
@@ -405,10 +498,13 @@ def test_each_part_of_the_acceptance_notebook_refuses_to_run_as_another_part() -
             match = re.fullmatch(r'assert PART == "(\w+)", ".*"', cell[0])
             assert match, f"a cell that changes the store starts with its guard: {cell[0]}"
             guarded[match.group(1)] = cell
-    assert list(guarded) == ["seeds", "relay", "mixed", "compare"]
-    assert sum(line.startswith("!enos train") for line in guarded["seeds"]) == 6
-    assert sum(line.startswith("!enos train") for line in guarded["relay"]) == 1
-    assert sum(line.startswith("!enos train") for line in guarded["mixed"]) == 1
+    assert list(guarded) == ["seeds", "relay", "compiled", "mixed", "compare"]
+    assert sum(line.startswith("!enos train") for line in guarded["seeds"]) == 7
+    for part in ("relay", "compiled", "mixed"):
+        assert sum(line.startswith("!enos train") for line in guarded[part]) == 1
+    # Every part the settings cell accepts has its cell, and no other is accepted.
+    (parts,) = [line for line in code_lines(ACCEPTANCE) if line.startswith("PARTS = ")]
+    assert set(re.findall(r'"(\w+)"', parts)) == {"check", *guarded}
     assert not any(line.startswith("!enos train") for line in guarded["compare"])
 
 

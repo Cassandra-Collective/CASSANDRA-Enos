@@ -20,8 +20,8 @@ send back.
 
 1. **After connecting, read the GPU's memory in the Resources panel before
    *Run all*.** Colab once connected an L4 (22.5 GB) when the A100 (40 GB)
-   was the saved type. When a card is not available Colab waits about
-   five minutes, connects an L4, and shows a notice: "The selected GPU
+   was the saved type. When a card is not available Colab waits five to
+   eight minutes, connects an L4, and shows a notice: "The selected GPU
    type was not available. You are now connected to a L4." It also
    rewrites the notebook's runtime type to L4, so choose the card again
    before the next request. The L4 it connects is charged from that
@@ -129,8 +129,9 @@ the probe's code runs on a GPU at all.
 3. Add the secret `HF_TOKEN` under the key icon in the left bar, if this
    notebook does not have it yet, and allow the notebook to read it. A secret
    cannot be renamed: create it with exactly that name.
-4. In the settings cell: `ACCOUNT_LABEL` (a label such as `owner`, never an
-   email address), `SMOKE = True`, and leave `BURN_RATE = 0.0`.
+4. In the settings cell: `EXPECT_GPU = "T4"`, `ACCOUNT_LABEL` (a label such
+   as `owner`, never an email address), `SMOKE = True`, and leave
+   `BURN_RATE = 0.0`.
 5. *Runtime → Run all*.
 
 What it should print, in order:
@@ -173,8 +174,9 @@ dialog shows. If only one can be selected, run that one and report the other.
 1. *Runtime → Change runtime type*: L4.
 2. Write down the **balance** of compute units and the **usage rate** Colab
    shows (*Resources*, in the top-right menu).
-3. In the settings cell: `SMOKE = False`, `BURN_RATE =` the usage rate,
-   `UNITS_SPENT = 0.0`.
+3. In the settings cell: `EXPECT_GPU = "L4"`, `SMOKE = False`, `BURN_RATE =`
+   the usage rate, `UNITS_SPENT = 0.0`. The cell stops the notebook if the
+   runtime's card is not the one named.
 4. *Runtime → Run all*. Leave the tab open.
 5. When the last cell has finished: write down the balance again. The last
    cell downloads `results.jsonl`.
@@ -189,8 +191,9 @@ balance now.
 
 1. *Runtime → Change runtime type*: A100.
 2. Write down the balance and the usage rate.
-3. In the settings cell: `BURN_RATE =` the A100's usage rate, and
-   `UNITS_SPENT =` the balance before step 3 minus the balance now.
+3. In the settings cell: `EXPECT_GPU = "A100"`, `BURN_RATE =` the A100's
+   usage rate, and `UNITS_SPENT =` the balance before step 3 minus the
+   balance now.
 4. *Runtime → Run all*.
 5. Write down the balance again, keep the downloaded file, and *Disconnect
    and delete runtime*.
