@@ -7,24 +7,36 @@ model and the optimizer.
 
 **Steps 1 to 3 ran on Colab on 5 December 2026,** in the owner's session:
 the smoke run on a free T4, the purchase, and the full plan on an L4, with
-no error. **Step 4, the A100, has not run:** Colab gave no A100 in two
-tries. What was measured is in
-[the G0 report](implementations/2026-12-05-g0-report.md). The times and
+no error. **Step 4, the A100, has not run:** Colab gave no A100 in five
+requests. In its place the reduced plan ran on the "G4 GPU", a 96 GB
+card, the same evening. What was measured is in
+[the G0 report](implementations/2026-12-05-g0-report.md) and
+[its addendum on the G4](implementations/2026-12-05-g0-g4-session.md). The times and
 units below are still the estimates made before that run, except where a
 line says measured. If a step fails, the cell's printed output is what to
 send back.
 
-**Three things that first run taught. Do them in every session.**
+**Five things those runs taught. Do them in every session.**
 
 1. **After connecting, read the GPU's memory in the Resources panel before
    *Run all*.** Colab once connected an L4 (22.5 GB) when the A100 (40 GB)
-   was the saved type. Whether it fell back by itself or after a prompt
-   is not known. If Colab offers another card, decline it and stop.
+   was the saved type. When a card is not available Colab waits about
+   five minutes, connects an L4, and shows a notice: "The selected GPU
+   type was not available. You are now connected to a L4." It also
+   rewrites the notebook's runtime type to L4, so choose the card again
+   before the next request. The L4 it connects is charged from that
+   moment: end it at once.
 2. **After every session, open *Runtime → Manage sessions* and see that it
    says "No active sessions".** Changing the runtime type did not end the
    L4 session, and it went on charging until it was ended there by hand.
 3. **After editing the settings cell, read the whole cell again.** An edit
    by keystrokes once left it garbled.
+4. **Close the Colab tab when no session should be running, and do not
+   click *Reconnect* to see what happens.** One such click connected an
+   L4 that cost 2.27 units before anyone looked.
+5. **A card the probe has no plan for** stops it with a message. To
+   measure such a card, add ` --grid reduced` to the end of the
+   `!enos probe` line. The G4 was measured that way.
 
 The notebook is `notebooks/g0_probe.ipynb`. One cell runs everything, with one
 command, `enos probe`.
@@ -87,8 +99,10 @@ unit rates are third-party figures from the decision record of 5 December
 2026: 1.7 to 1.94 units an hour for an L4, 5.3 to 7 for an A100. **The L4's
 rate on the owner's account was about 2.73 units an hour** (measured: read
 from Colab's Resources panel, 5 December 2026), and its session cost 1.80
-units by the balance, for 33.7 minutes in the command. The A100's rate has
-not been read.
+units by the balance, for 33.7 minutes in the command. The G4's rate was
+about 12.35 units an hour, and its session cost about 1.78 units for 7.1
+minutes in the command (measured the same way, the same day). The A100's
+rate has not been read.
 
 | Step | What | Expected time | Expected units |
 | --- | --- | --- | --- |

@@ -186,7 +186,7 @@ The job is to make them runnable and to say exactly how to run them.
 | The mixed-GPU relay is dropped (FR-RLY-17) | Decided by the owner on 5 December 2026, after the expert's answer and because Colab gave no A100. The acceptance test is a relay across sessions on one card type, and the gate-run guard stops requiring a second card. If a run ever moves to another card, that relay is tested then, as its own short check. This withdraws the rows "Mixed-GPU relay stays" and "Mixed-GPU relay (FR-RLY-17)" above. **Not built yet:** until the SRS and the guard change in one commit, the code still requires the mixed relay |
 | The G4 for G0 | One clean try for an A100, given up after a minute, then the reduced probe on the "G4 GPU". The card's memory and usage rate are read and shown to the owner before anything runs, and nothing runs on a card that is not the one chosen. G0's limit of 8 units stands. Decided by the owner on 5 December 2026, from three options |
 | Enos config (CFG-1) | Context 2,048 with micro-batch 1, as measured on the L4. It stays provisional and cannot train. NFR-04's wording follows in the same commit. Decided by the owner on 5 December 2026, from three options. **Not applied yet** |
-| Memory check (FR-MOD-09), the margin | Refuse when 1.06 times the estimate plus 1 GiB exceeds the card. Both numbers are settings with these defaults; the explicit override stays. On the L4's 49 plain cells the rule refuses all 12 that failed and none of the 37 that fitted. Decided by the owner on 5 December 2026, from three options. **Not built yet** |
+| Memory check (FR-MOD-09), the margin | Refuse when 1.06 times the estimate plus 1 GiB exceeds the card. Both numbers are settings with these defaults; the explicit override stays. On the L4's 49 plain cells the rule refuses all 12 that failed and none of the 37 that fitted. Decided by the owner on 5 December 2026, from three options. **Not built yet, and to be put to the owner again first:** on the G4, measured later the same day, the rule would not have refused two depth-24 cells that ran out of memory |
 
 ## Where the work stands
 
@@ -300,6 +300,35 @@ is sound; use `torch.compile` after a check; move checkpoints to the
 background and lighten validation; probe the "G4 GPU". The record adds
 four cautions of the engineer's. None of it is a decision until the owner
 makes it, and each decision is entered in the table above.
+
+**The reduced probe ran on the "G4 GPU" on 5 December 2026**, by the
+owner's decision; see
+`docs/implementations/2026-12-05-g0-g4-session.md`. Measured once each, on
+an NVIDIA RTX PRO 6000 Blackwell Server Edition in bf16, PyTorch
+2.10.0+cu128, commit `b35d589`:
+
+- The card has 94.97 GiB by PyTorch, native bf16, and costs about 12.35
+  units an hour by Colab's panel. One clean request took about seven
+  minutes to connect it.
+- The flagship at context 2,048 holds micro-batch 8 and runs at 30,260
+  tokens a second plain and 46,850 with `torch.compile`: 6.2 and 7.5 times
+  the L4. Speed is flat from micro-batch 2.
+- Per compute unit it is 1.38 times the L4 plain and 1.67 times compiled
+  (estimates). G3 from the decision record's token budget is 58 to 80
+  hours and 720 to 993 units plain, 38 to 52 hours and 465 to 641 units
+  compiled (estimates), before validation and checkpoints.
+- The memory estimate gave two more false "fits", and **the rule the
+  owner adopted the same day (1.06 times the estimate plus 1 GiB) would
+  not have refused them.** The shortfall grows with the micro-batch. The
+  rule goes back to the owner before it is built.
+- No A100 in three more requests. Colab waits about five minutes,
+  connects an L4, says so in a notice, and rewrites the notebook's
+  runtime type to L4.
+- The store's results file has 87 lines. G0 has spent about 6.05 of its 8
+  units, about 2.7 of them on L4 sessions that ran nothing. The balance
+  was 93.8 units when last read.
+- Not measured on the G4: a first contact, a checkpoint, the G1 and G2
+  shapes, and whether a G4 can be had for a long run.
 
 - Purchase step (a) answered its question: with 100 units and no
   subscription the L4 connects. Colab shows its usage rate as about 2.73
@@ -437,6 +466,14 @@ card, the PyTorch version and the date.
 
 Still to ask the owner, when it starts to block:
 
+- After the G4 session of 5 December 2026: the memory check's rule, which
+  the G4's cells contradict; the card for G3, now between the L4 and the
+  G4; the order of the next work (the relay test without the mixed relay,
+  the compiled-against-plain check, G1); how a compiled run is judged
+  equal to a plain one; and when background checkpoints and lighter
+  validation are built. Of the list below, the A100 questions are
+  answered: the mixed-GPU relay is dropped, and G0 closes without an
+  A100.
 - From the G0 report of 5 December 2026, in the order they block:
   whether an A100 can be had at all, since the mixed-GPU relay of
   FR-RLY-17 stands before G1; whether to try the A100 again for G0 or to
