@@ -270,7 +270,56 @@ fp16, with PyTorch 2.10.0+cu128, at commit `53fdceb`:
   that were not greyed out, before any unit was bought. Whether one
   connects is still purchase step (a)'s to show.
 
-The next step is the owner's: purchase step (a), step 2 of the run sheet.
+**G0 ran on the L4 on 5 December 2026**, after the owner bought the first
+pack; an AI session drove the notebook in the app's browser and the owner
+answered Colab's dialogs. The results file is in the store at
+`probe/g0/results.jsonl` (61 lines: 5 from the T4, 56 from the L4) and the
+owner holds a copy. It is not committed. Everything in this list is
+measured, once each, on an NVIDIA L4 in bf16, PyTorch 2.10.0+cu128, commit
+`53fdceb`, unless it says otherwise. **The G0 report is not written yet.**
+
+- Purchase step (a) answered its question: with 100 units and no
+  subscription the L4 connects. Colab shows its usage rate as about 2.73
+  units an hour, not the 1.7 to 1.94 of the third-party figures. The
+  runtime has 53 GB of host memory, 12 CPUs and 112.6 GB of disk.
+- The session: 55 tasks, no error, 33.7 minutes in the command, install 30
+  seconds. By Colab's balance it cost 1.80 units (99.85 to 98.05); the
+  probe's own count was 1.53.
+- Part A in order: loss 10.81 to 0.082, checkpoint 2.79 GiB saved in 37.7
+  seconds, reload identical bit for bit, the step after it off by 6.5e-5.
+- Largest micro-batch that fits, with tokens per second at it. Depth 24:
+  1 at context 2,048 (17.93 GiB, 4,847), 2 at 1,024 (4,680). Depth 22: 2
+  and 4 (6,000 and 5,830). Depth 20: 2 and 4 (7,907 and 7,677). Depth 16:
+  4 and 8 (12,863 and 12,814). Depth 12: 8 and 16 (22,047 and 21,991).
+  The G1 shape: 8 (13.23 GiB, 18,619). The G2 shape: 8 (19.12 GiB,
+  11,161).
+- The memory estimate against the measured peak, over the 40 plain cells
+  that fit: from 5.2% below to 0.9% above. It is low for the deep shapes.
+- The optimizer's share of a step: 3% to 11%, highest at depth 24 and
+  context 1,024.
+- `torch.compile`: 1.85 times the plain speed on the G1 shape (34,518
+  tokens per second), 1.67 on the G2 shape (18,688), 1.28 on depth 24 at
+  2,048 (6,216), each with a lower peak; the first step took 43 to 76
+  seconds.
+- The depth-24 checkpoint: 8.46 GB (7.88 GiB), written to Colab's disk in
+  106.6 seconds. No upload.
+
+**The A100 session has not run.** The dialog lets the A100 be chosen, but
+Colab did not give one on 5 December 2026: the first try stayed on
+"Allocating runtime" for about eight minutes, and the second, after a
+reload, connected after about five minutes to an L4 (22.5 GB) although the
+A100 was the saved type. That L4 was ended without running anything. The
+balance is 97.9 units, so 1.95 are gone since the purchase. Two things to
+know for the next session on Colab:
+
+- Changing the runtime type did not end the L4 session. It went on
+  charging until it was ended by hand under *Runtime → Manage sessions*.
+  Look there after every session.
+- Before *Run all*, read the GPU's memory in the Resources panel. The card
+  Colab connects is not always the one that was chosen.
+
+The next step is the owner's choice: try the A100 again, or have the G0
+report written from the L4 alone.
 
 **The store check ran on the real repository on 5 December 2026**, in the
 owner's Colab session with the owner's token; an AI session pressed run in
@@ -334,7 +383,7 @@ now intended.
 The order of work, set by the owner's answers of 5 December 2026: the
 Python 3.12 environment and the guard, **built, reviewed and merged**; the
 probe with its run sheet, **built, reviewed and merged**; the smoke run
-on a free T4, **done**; purchase step (a), **next**, and the check
+on a free T4, **done**; purchase step (a), **done**, and the check
 that the L4 and the A100 are selectable; G0 on the L4, then the reduced
 grid on the A100; the G0 report; the relay acceptance test and G1.
 
