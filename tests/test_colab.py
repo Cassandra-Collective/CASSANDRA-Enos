@@ -8,6 +8,7 @@ they run exists, and that the install script's decisions are right.
 import argparse
 import importlib.util
 import json
+import os
 import re
 import shlex
 import subprocess
@@ -77,52 +78,133 @@ def code_lines(notebook: Path) -> list[str]:
 def test_the_install_script_reads_the_pin_from_pyproject() -> None:
     script = load_install_script()
     assert script.pinned_torch() == "2.10.0"
-    assert script.installed_torch() == "2.10.0", "the CPU build's +cpu suffix is ignored"
+    assert script.PYTHON == "3.12"
 
 
-def test_pytorch_is_installed_only_when_the_runtime_differs_from_the_pin(tmp_path: Path) -> None:
+def test_the_install_builds_an_environment_and_touches_nothing_else() -> None:
+    """One command: uv builds the 3.12 environment from the lock file."""
     script = load_install_script()
-    requirements = tmp_path / "requirements.txt"
-
-    matching = script.plan("2.10.0", "2.10.0", requirements)
-    assert not any("torch==2.10.0" in command for command in matching)
-
-    for installed in ("2.9.0", "2.11.0", None):
-        differing = script.plan(installed, "2.10.0", requirements)
-        assert differing[0] == ["uv", "pip", "install", "--system", "torch==2.10.0"]
-        assert differing[1:] == matching, "everything else is the same either way"
-
-    last = matching[-1]
-    assert last[-3:] == ["--no-deps", "--editable", str(REPO)]
+    (sync,) = script.plan()
+    assert sync[:2] == ["uv", "sync"]
+    assert "--frozen" in sync, "the lock file is installed as it is, and never rewritten"
+    assert sync[sync.index("--python") + 1] == "3.12"
+    assert sync[sync.index("--group") + 1] == "cuda"
+    assert "--no-default-groups" in sync, "no test tools, and not the CPU build of PyTorch"
+    # Nothing goes into the runtime's own Python, which is not 3.12 on Colab.
+    assert "--system" not in sync
+    assert "pip" not in sync
 
 
-def test_the_locked_requirements_leave_pytorch_out(tmp_path: Path) -> None:
-    """Run the script's real export command and check what it would install."""
+def test_uv_is_not_steered_by_the_runtime_s_settings(tmp_path: Path) -> None:
     script = load_install_script()
-    requirements = tmp_path / "requirements.txt"
-    export = next(c for c in script.plan("2.10.0", "2.10.0", requirements) if c[1] == "export")
-    subprocess.run(export, check=True, cwd=REPO, capture_output=True)
-    packages = {
-        line.split("==")[0]
-        for line in requirements.read_text().splitlines()
-        if "==" in line and not line.startswith(" ")
+    runtime = {
+        "PATH": "/usr/bin",
+        "HF_TOKEN": "not-a-real-token",
+        "UV_SYSTEM_PYTHON": "true",
+        "UV_CONSTRAINT": "/somewhere/constraints.txt",
+        "UV_BUILD_CONSTRAINT": "/somewhere/build.txt",
+        "UV_PROJECT_ENVIRONMENT": "/somewhere/else",
+        "VIRTUAL_ENV": "/somewhere/venv",
+        "UV_CACHE_DIR": "/cache",
     }
-    assert {"numpy", "safetensors", "tiktoken"} <= packages
-    assert "torch" not in packages
-    assert not any(name.startswith("nvidia") for name in packages)
-    assert "cassandra-enos" not in packages
+    venv = tmp_path / ".venv"
+    environ, dropped = script.uv_environment(runtime, venv)
+    assert dropped == [
+        "UV_BUILD_CONSTRAINT",
+        "UV_CONSTRAINT",
+        "UV_PROJECT_ENVIRONMENT",
+        "UV_SYSTEM_PYTHON",
+        "VIRTUAL_ENV",
+    ]
+    assert environ == {
+        "PATH": "/usr/bin",
+        "HF_TOKEN": "not-a-real-token",
+        "UV_CACHE_DIR": "/cache",
+        "UV_PROJECT_ENVIRONMENT": str(venv),
+    }
+    assert runtime["UV_PROJECT_ENVIRONMENT"] == "/somewhere/else", "the input is not changed"
 
 
-def test_the_install_script_dry_run_prints_its_commands() -> None:
+def test_the_lock_file_gives_the_environment_pytorch_with_cuda_and_no_test_tools(
+    tmp_path: Path,
+) -> None:
+    """Ask uv what the install's groups hold. Nothing is installed by this test."""
+    script = load_install_script()
+    (sync,) = script.plan()
+    groups = sync[sync.index("--frozen") : sync.index("--python")]
+    requirements = tmp_path / "requirements.txt"
+    subprocess.run(
+        ["uv", "export", *groups, "--no-emit-project", "--no-hashes", "--output-file",
+         str(requirements)],
+        check=True,
+        cwd=REPO,
+        capture_output=True,
+    )  # fmt: skip
+    lines = [
+        line
+        for line in requirements.read_text().splitlines()
+        if "==" in line and not line.startswith((" ", "#"))
+    ]
+    packages = {line.split("==")[0] for line in lines}
+    assert "torch==2.10.0" in lines, "the PyPI build, which includes CUDA on Linux"
+    assert not any(line.startswith("torch==2.10.0+cpu") for line in lines)
+    assert any(name.startswith("nvidia-") for name in packages)
+    assert {"numpy", "safetensors", "tiktoken", "huggingface-hub"} <= packages
+    assert not {"pytest", "mypy", "ruff", "pre-commit"} & packages
+    assert "cassandra-enos" not in packages, "the project is installed in place by the sync"
+
+
+def test_the_install_script_dry_run_prints_its_command() -> None:
     result = subprocess.run(
         [sys.executable, str(REPO / "tools" / "colab_install.py"), "--dry-run"],
         capture_output=True,
         text=True,
         check=True,
     )
-    assert "matches the pin" in result.stdout
-    assert "+ uv export --frozen" in result.stdout
-    assert "--editable" in result.stdout
+    assert "Building a Python 3.12 environment with PyTorch 2.10.0" in result.stdout
+    assert "+ uv sync --frozen --no-default-groups --group cuda --python 3.12" in result.stdout
+    assert "first on PATH" in result.stdout
+    assert "--system" not in result.stdout
+
+
+def run_verification(script: ModuleType, venv: Path, pin: str) -> subprocess.CompletedProcess[str]:
+    """The check the install runs at its end, here with the tests' own Python."""
+    return subprocess.run(
+        [sys.executable, "-c", script._VERIFY, str(venv), str(REPO), pin],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
+def test_the_install_s_last_check_passes_on_the_environment_the_tests_run_in() -> None:
+    script = load_install_script()
+    result = run_verification(script, Path(sys.prefix), "2.10.0")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "python 3.12" in result.stdout
+    assert "torch 2.10.0" in result.stdout
+    assert "WRONG" not in result.stdout
+
+
+def test_the_install_s_last_check_fails_on_the_wrong_pytorch_or_the_wrong_place(
+    tmp_path: Path,
+) -> None:
+    script = load_install_script()
+    other_pin = run_verification(script, Path(sys.prefix), "9.9.9")
+    assert other_pin.returncode == 1
+    assert "WRONG: PyTorch is 2.10.0" in other_pin.stdout
+    # PyTorch that is importable but lives outside the environment just built,
+    # as it would be if the runtime's own packages leaked in.
+    elsewhere = run_verification(script, tmp_path, "2.10.0")
+    assert elsewhere.returncode == 1
+    assert "WRONG: PyTorch was loaded from outside the environment" in elsewhere.stdout
+
+
+def test_an_environment_keeps_its_commands_where_the_platform_puts_them(tmp_path: Path) -> None:
+    script = load_install_script()
+    folder = "Scripts" if os.name == "nt" else "bin"
+    assert script.bin_dir(tmp_path) == tmp_path / folder
+    assert script.venv_python(tmp_path).parent == tmp_path / folder
 
 
 # The notebooks
@@ -163,6 +245,18 @@ def test_a_notebook_uses_the_repository_and_its_install_script(notebook: Path) -
     assert any(REPOSITORY_URL in line for line in lines)
     assert "!python tools/colab_install.py" in lines
     assert (REPO / "tools" / "colab_install.py").is_file()
+    # The install builds the project's Python 3.12 environment. The lines after
+    # it put that environment first on PATH, so every `!enos` line runs in it.
+    install = lines.index("!python tools/colab_install.py")
+    after = [line for line in lines[install + 1 :] if line and not line.startswith("#")]
+    assert after[:5] == [
+        "import os",
+        'VENV_BIN = "/content/CASSANDRA-Enos/.venv/bin"',
+        'if VENV_BIN not in os.environ["PATH"].split(":"):',
+        '    os.environ["PATH"] = VENV_BIN + ":" + os.environ["PATH"]',
+        "!python --version",
+    ]
+    assert install < min(i for i, line in enumerate(lines) if line.startswith("!enos"))
     # Every variable a command uses is defined in the notebook.
     used = set(re.findall(r"\{(\w+)\}", "\n".join(line for line in lines if line[:1] in "!%")))
     defined = {match.group(1) for line in lines if (match := re.match(r"(\w+)\s*=", line))}

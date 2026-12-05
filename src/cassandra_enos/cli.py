@@ -55,6 +55,7 @@ from cassandra_enos.model import (
     estimate_training_memory,
 )
 from cassandra_enos.provenance import UNKNOWN_COMMIT, ProvenanceError, read_code_state, repo_root
+from cassandra_enos.pyguard import python_refusal
 from cassandra_enos.relay.acceptance import (
     ACCEPTANCE_DIR,
     AcceptanceError,
@@ -834,6 +835,12 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
+    # Checked again here, so the command refuses however it was started. The
+    # installed command checks first, in ``entry``, before PyTorch is imported.
+    refusal = python_refusal()
+    if refusal is not None:
+        print(f"enos: error: {refusal}", file=sys.stderr)
+        return 2
     parser = build_parser()
     args = parser.parse_args(argv)
     handler = getattr(args, "handler", None)

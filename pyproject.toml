@@ -3,7 +3,9 @@ name = "cassandra-enos"
 version = "0.1.0"
 description = "Training, relay and evaluation software for the Cassandra Enos language model"
 readme = "README.md"
-# Python 3.12 only (SRS OI-10): it is the Colab runtime line.
+# Python 3.12 only (SRS OI-10). Colab's own runtime is Python 3.13, so on Colab
+# tools/colab_install.py builds a 3.12 environment from uv.lock, and `enos`
+# refuses any other Python (cassandra_enos.pyguard).
 requires-python = ">=3.12,<3.13"
 license = "Apache-2.0"
 license-files = ["LICENSE", "NOTICE", "THIRD_PARTY_NOTICES.md"]
@@ -22,7 +24,8 @@ dependencies = [
 ]
 
 [project.scripts]
-enos = "cassandra_enos.cli:main"
+# The entry checks the Python version before anything heavy is imported.
+enos = "cassandra_enos.entry:main"
 
 [dependency-groups]
 # Exact PyTorch pin (SRS OI-10, NFR-17). Change it only together with uv.lock,

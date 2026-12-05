@@ -44,9 +44,12 @@ committed notebook must carry none.
 ## What the notebook does
 
 1. Clones the repository and checks out the revision you named.
-2. Runs `tools/colab_install.py`, which installs PyTorch only if the
-   runtime's version differs from the project's pin, and prints the installed
-   version and the GPU.
+2. Runs `tools/colab_install.py`. A Colab runtime's own Python is 3.13 and
+   the project runs on 3.12 only, so the script has uv build a Python 3.12
+   environment in `.venv` inside the checkout, with the pinned PyTorch, and
+   prints that environment's Python and PyTorch versions and the GPU. The
+   cell then puts the environment first on PATH, so `enos` runs from it.
+   `enos` refuses to run on any other Python.
 3. Prints the state of the checkout. It prints nothing when the checkout is
    clean; training refuses uncommitted code.
 4. Shows who holds the baton.

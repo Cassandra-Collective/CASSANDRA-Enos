@@ -80,9 +80,9 @@ The job is to make them runnable and to say exactly how to run them.
 
 | Decision | Answer |
 | --- | --- |
-| Python (OI-10) | 3.12 only. Colab's runtime is 3.13, so on Colab the project brings its own: uv creates a Python 3.12 environment from `uv.lock` in `.venv` inside the checkout, and the notebooks' install cell puts its `bin` folder first on the session's PATH, so every `!enos` line stays as it is. Decided by the owner on 5 December 2026; not built yet |
-| Python guard | `enos` refuses to run on any Python other than 3.12, for every command, with no override. Decided by the owner on 5 December 2026; not built yet |
-| PyTorch (OI-10) | Pinned to 2.10.0. A notebook installs the pin only when the Colab runtime's version differs |
+| Python (OI-10) | 3.12 only. Colab's runtime is 3.13, so on Colab the project brings its own: uv creates a Python 3.12 environment from `uv.lock` in `.venv` inside the checkout, and the notebooks' install cell puts its `bin` folder first on the session's PATH, so every `!enos` line stays as it is. Decided by the owner on 5 December 2026. Built the same day and tested on a CPU; not yet tried on Colab. See `docs/implementations/2026-12-05-python-312-on-colab.md` |
+| Python guard | `enos` refuses to run on any Python other than 3.12, for every command, with no override. Decided by the owner on 5 December 2026. Built the same day: `pyguard.py`, checked first in `entry.py`, where the installed command starts, and again in `cli.main` |
+| PyTorch (OI-10) | Pinned to 2.10.0. On Colab it is always installed into the project's own Python 3.12 environment from `uv.lock`, whatever the runtime's own version. Until 5 December 2026 a notebook installed the pin only when the runtime's version differed |
 | Config format (OI-10) | TOML |
 | Dependency manager | uv, with `uv.lock` |
 | CI | GitHub Actions, `.github/workflows/ci.yml` |
@@ -290,12 +290,14 @@ Still to ask the owner, when it starts to block:
   L4-hours, and Muon's orthogonalisation at about 20% of the arithmetic
   at depth 24.
 
-- Until the Python 3.12 environment and the guard are built and tried on
-  Colab, no training run starts there. The owner decided how on 5 December
-  2026; see the table. It is a piece of its own, with its own review. The
-  OI-10 text in `docs/SRS.md` and the comment on `requires-python` in
-  `pyproject.toml`, which calls 3.12 the Colab runtime line, change in the
-  same commit as the code.
+- Until the Python 3.12 environment and the guard have been tried on
+  Colab, no training run starts there. Both are built, on the branch
+  `g0-shape-probe`, and wait for the owner's review; see
+  `docs/implementations/2026-12-05-python-312-on-colab.md`.
+  The first trial on Colab is the free T4 smoke run. What it has to show:
+  that uv fetches a Python 3.12 there, that the lock's PyTorch sees the
+  GPU, that the PATH lines make `!enos` run from `.venv`, and how long the
+  install takes.
 - Whether a balance of compute units makes an L4 selectable. Google's
   pricing page and the runtime dialog disagree. Purchase step (a) is the
   test. The `accept` config and the acceptance test are written for L4
@@ -397,6 +399,7 @@ src/cassandra_enos/
   eval/               validation loss, pass lines, result records, evaluating a run
   bench.py            the benchmark: a batch-size sweep driving the trainer
   accounts.py         account labels; an email address is refused
+  pyguard.py, entry.py  the Python 3.12 guard, and where the `enos` command starts
   device.py, provenance.py, clock.py, metrics.py, cli.py
 tests/                CPU tests, one file per module; fake_hub.py stands in for
                       Hugging Face

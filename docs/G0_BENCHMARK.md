@@ -32,9 +32,12 @@ clear its outputs: a committed notebook must carry none.
 ## What the notebook does
 
 1. Clones the repository and checks out the revision you named.
-2. Runs `tools/colab_install.py`. It installs PyTorch only if the runtime's
-   version differs from the project's pin (2.10.0), installs the other locked
-   dependencies, and installs the project in place.
+2. Runs `tools/colab_install.py`. A Colab runtime's own Python is 3.13 and
+   the project runs on 3.12 only, so the script has uv build a Python 3.12
+   environment in `.venv` inside the checkout: the pinned PyTorch (2.10.0),
+   the other locked dependencies, and the project installed in place. The
+   cell then puts that environment first on PATH, so `enos` runs from it,
+   and prints the Python version, which must be 3.12.
 3. Runs the benchmark twice: once plainly, once with `torch.compile`.
 
 Each pass trains the benchmark model (the gate G1 shape: depth 12, width 768,
