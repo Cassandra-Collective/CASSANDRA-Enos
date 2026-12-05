@@ -1,9 +1,11 @@
 # Working rules for Cassandra Enos
 
 Cassandra Enos is a dense language model that a four-person team trains on
-pooled Google Colab GPU time, mostly on L4 cards. A Colab session can end
-without warning and each account has a monthly budget, so one training run is
-handed between accounts through shared checkpoints (relay training).
+Google Colab compute bought on one account, on an L4 or an A100. A Colab
+session can end without warning, so one training run is resumed across
+sessions from shared checkpoints (relay training). The relay was built to
+hand a run between four pooled accounts; since 5 December 2026 it is crash
+recovery between one account's sessions.
 
 Compute is scarce. A bug found on Colab costs hours the team does not have, so
 everything must first be proven on a CPU with a tiny model.
@@ -92,7 +94,7 @@ The job is to make them runnable and to say exactly how to run them.
 | Enos config | Provisional placeholders (depth 24, 32,768 tokens). It cannot train |
 | Memory check (FR-MOD-09) | Refuses by default; an explicit override is allowed and must be recorded |
 | Model class | Defined by shape (depth and width), not by parameter count. Depth 12 is 277.9M parameters in total, depth 16 is 458.6M |
-| G0 benchmark | Sweeps batch sizes per GPU and reports the fastest that fits; runs with and without `torch.compile`. A member commits the record's line to `registry/benchmark_log.jsonl` |
+| The benchmark (`enos bench`) | Sweeps batch sizes per GPU and reports the fastest that fits; runs with and without `torch.compile`. A member commits the record's line to `registry/benchmark_log.jsonl`. It was gate G0 until 5 December 2026, when the shape probe became G0; the command and `bench` stay as tools |
 | `torch.compile` | Optional, off by default, not in the config hash. Snapshots always come from the plain model |
 | Pushing | The owner asked for each finished milestone to be pushed to `main` |
 | Checkpoint store (OI-2) | A private Hugging Face repository, built behind the storage interface after the local-folder backend passes the relay tests |
@@ -108,8 +110,8 @@ The job is to make them runnable and to say exactly how to run them.
 | PyTorch version during a run | A segment is refused when `torch.__version__` differs from the run's. An explicit override is written to the run log with both versions |
 | Gate-run guard (FR-RLY-18) | `enos train` enforces it with no override. For a config that names G1 to G4, the first segment needs an acceptance record in the repository, committed by a member after the real test on Colab, for this commit or an earlier one with no later change under `src/`, in `uv.lock`, or in the parts of `pyproject.toml` that decide what is installed and built. The CPU test in CI never counts |
 | Acceptance tolerance (NFR-01, NFR-02) | The test measures its own spread: five uninterrupted runs, seeds 0 to 4, and the tolerance is the highest final validation loss minus the lowest. The relay and the mixed-GPU relay use seed 0. Seed 0 is also run twice uninterrupted and that difference is reported |
-| Acceptance run | A new `accept` config: the depth-12 benchmark model on the synthetic corpus, with a step count set from the G0 numbers so one run takes about ten minutes on an L4 |
-| Mixed-GPU relay (FR-RLY-17) | L4 and A100, both bf16, so the config is the same as the uninterrupted run's. A relay with a T4 is added only if G0 shows the team will train on T4s |
+| Acceptance run | A new `accept` config: the depth-12 benchmark model on the synthetic corpus, with a step count set from measured numbers so one run takes about ten minutes on an L4; the `accept` step count row says how |
+| Mixed-GPU relay (FR-RLY-17) | L4 and A100, both bf16, so the config is the same as the uninterrupted run's. No relay with a T4: gate runs are not on T4s. Kept as written by the owner on 5 December 2026 |
 | L4-hours (FR-EVL-06, NFR-15) | Wall-clock hours on L4 cards only. Hours on every type are reported by type, and compute units are the total across types. No conversion |
 | `eval` in milestone 4 | Validation loss only, through a read-only view of the store that can write nothing but result records |
 | Checkpoint folders | Named `step-<n>-e<epoch>`, so a session that was taken over can never write into the new holder's folder |
@@ -145,12 +147,23 @@ The job is to make them runnable and to say exactly how to run them.
 | Reclaiming storage | Deleted objects count against the quota until the history is squashed. `enos train` squashes after it releases the baton (`relay.compact_after_turn`); `enos relay compact` does it by hand. It is a capability beside the five storage operations, not a sixth |
 | One commit per checkpoint | Decided by the owner on 2 December 2026. `storage.Batched` (`put_files`, `delete_many`) is a second capability beside the five storage operations, and only the Hugging Face store has it. Publishing and retention use it where a store has it. See `docs/implementations/2026-12-02-relay-one-commit-per-checkpoint.md` |
 | SRS wording from piece 5 | The owner accepted all four additions on 2 December 2026: on the Hugging Face store a conditional put is per object and fails as a store failure after five minutes; a checkpoint is one commit; NFR-06 names the quota and the squash after every turn; NFR-07 says the client library reads `HF_TOKEN` and the project's code never handles a token |
-| T4s only | The owner said on 5 December 2026 that every member's account is like the owner's: free Colab runtimes on a T4, no compute units. The roadmap of 1 December is **not** changed: the owner takes the findings to an expert first. See `docs/implementations/2026-12-05-t4-only-replan.md` |
-| The flagship on a T4 | Decided after measuring. The G3 line stays; the depth, or the need for another card, is settled from a measurement on a T4. When that measurement is made is not decided. Decided by the owner on 5 December 2026 |
-| Mixed relay on one GPU type (FR-RLY-17) | Not required while the team has one GPU type. The owner's answer of 5 December 2026, given before the owner decided that the initial plan stands until an expert has been heard. On hold: not in the SRS or the gate-run guard, and not to be built until the owner says so again |
+| Free T4 runtimes | The owner said on 5 December 2026 that every member's account is a free one: a T4, no compute units. The flagship is not trained on them; see the next rows. The findings are in `docs/implementations/2026-12-05-t4-only-replan.md` and the brief written for an expert, `2026-12-05-t4-findings-brief.md`, both partly superseded |
+| Compute | Bought on one Colab account, which carries the flagship run; the others share the cost. Decided by the owner on 5 December 2026. Every decision of that day is in `docs/implementations/2026-12-05-paid-compute-decisions.md` |
+| Purchase order | (a) One Pay As You Go pack, 100 units, ₺165.60: first check that the L4 and the A100 become selectable, and if they do not, stop and report. (b) Colab Pro+, ₺826.80 a month for 600 units, when the ablations and G2 are ready to start. (c) A second Pro+ month only if G3 is still running. Units expire after 90 days, so nothing is bought ahead of need. Google AI Ultra, Google AI Pro, and Colab Pro or plain packs for the long runs were rejected |
+| What the relay is for | With one account, crash recovery between sessions, not a way to pool accounts. The relay test has to show that a resumed run matches an uninterrupted one. Nothing in the relay's code changes |
+| Context length of Enos | The longest that can be held on the chosen card. The reference is 2,048, the context of the public records that define the G3 line. The final value comes from the shape probe |
+| Precision of gate runs | Native bf16 on the L4 or the A100, as the gate configs declare. The fp16 path on a T4 is off the critical path: `bench` is kept as it is and fp16 training is not hardened now. Confirmed by the owner on 5 December 2026 |
+| First work on a GPU | A shape probe on the L4 and once on the A100, then the relay test and G1 on the rest of the first pack. Before any unit is spent, the install and the probe's smallest cell run once on a free T4 as a smoke run, which measures nothing and is not G0. Confirmed by the owner on 5 December 2026. The probe is specified in the decision record and not built |
+| The shape probe is G0 | G0 is no longer a benchmark by each member on three cards. The benchmark command and `bench` stay as tools. FR-BEN changes with the probe's code. Decided by the owner on 5 December 2026 |
+| Who runs sessions | The holder of the paying account, every session. The others share the cost, the code and the review. If that account loses access, the run resumes from the store on another account once compute is bought there. C-8 and R-9 in the SRS say so |
+| Context of G1 and G2 | 1,024, so they stay comparable with the public lines. Only Enos moves to the probe's context |
+| Effective batch size | 32 sequences stays the baseline. The second ablation compares token batches, with the learning rate rescaled as the public records do, and its registered rule picks the batch |
+| G3 pass rule | CORE above 0.2565 on one seed, labelled single-seed, with the published seed spread stated beside the result. No margin |
+| Kaggle | Its free GPU quota is not used now. To be raised again only if the unit budget runs short |
+| Mixed-GPU relay stays (FR-RLY-17) | One relay across an L4 and an A100, both bf16, as the SRS and the gate-run guard have it. The owner's earlier answer of 5 December, not required on one GPU type, is withdrawn |
 | SRS wording from the store check | The owner accepted the sentence added to OI-2 on 5 December 2026: the check ran on the real repository twice, with the two upload speeds, and capacity against the quota after a squash is still to be measured |
 | Trusting the Hub's conditional write | Not until `check-store` has passed on the real repository. `relay.hub_conditional_write_atomic` is false, so every claim also reads back after 15 seconds. The check passed on 5 December 2026, and the owner decided the same day to keep the setting false, to be looked at again after the acceptance test on the real store |
-| First training on Colab | The G0 benchmark on a T4, because the owner's account offers no other GPU. A trial of the software only: the account is free and shows no usage rate, so the burn rate is a placeholder and the record's line is not committed to `registry/benchmark_log.jsonl`. Decided by the owner on 5 December 2026. It waits for the Python 3.12 environment on Colab |
+| A trial run on a free T4 | A trial of the software only: the account is free and shows no usage rate, so the burn rate is a placeholder and no record's line is committed. Decided by the owner on 5 December 2026 for a T4 trial of G0; it now applies to the probe's smoke run, which replaced that trial as the first run on a GPU. It waits for the Python 3.12 environment on Colab |
 | `accept` checkpoint interval | 5 minutes, so the acceptance test uploads about 56 GiB and not 89 |
 | Local-folder backend | Two modes: one with an atomic conditional write, one without, as a shared mounted Drive behaves, so the read-back claim of FR-RLY-06 is tested |
 | Relay test in CI | A four-segment relay on a CPU in fp32 must be bit-identical to an uninterrupted run, and the five-seed comparison of the real test also runs, with the tiny model |
@@ -159,8 +172,8 @@ The job is to make them runnable and to say exactly how to run them.
 ## Where the work stands
 
 Milestones 0 to 3 are finished and on `main`: foundation, core (config,
-tokenizer, data, model, trainer, validation loss, result records) and the G0
-benchmark. `docs/TRACEABILITY.md` has the status of every requirement.
+tokenizer, data, model, trainer, validation loss, result records) and the
+benchmark that was then gate G0. `docs/TRACEABILITY.md` has the status of every requirement.
 Everything was run on a CPU only. The G0 notebook has not yet been run on
 Colab by anyone.
 
@@ -196,8 +209,9 @@ owner's review:
    `docs/implementations/2026-12-02-relay-one-commit-per-checkpoint.md`.
 
 All five pieces are built and reviewed, and the owner merged the pull request
-into `main`. What is left is the team's on Colab: the G0 benchmark, the
-rehearsal and the real acceptance test.
+into `main`. What is left is on Colab, on the paying account: the shape
+probe, which is G0 since 5 December 2026 and is not built, the rehearsal
+and the real acceptance test.
 
 **The store check ran on the real repository on 5 December 2026**, in the
 owner's Colab session with the owner's token; an AI session pressed run in
@@ -238,15 +252,43 @@ depth 24 does not, even at one sequence. The roadmap's 215 to 410 L4-hours
 become 400 to 1,148 T4-hours by published ratios. Free runtimes have no
 stated allowance, so the calendar cannot be computed. By reading the code,
 Muon's orthogonalisation would run in fp16 on a T4, on unscaled
-gradients; that is one of the questions for the expert. Nothing in
-`docs/ROADMAP.md`, `docs/SRS.md` or the configs was changed.
+gradients. Nothing in `docs/ROADMAP.md`, `docs/SRS.md` or the configs was
+changed.
+
+**The owner then decided, the same day, to buy compute on one account.**
+The decisions are in the table above and in
+`docs/implementations/2026-12-05-paid-compute-decisions.md`, which also
+holds the findings that came with them, the budget (265 to 500 L4-hours
+and 450 to 970 compute units, both estimates), the list of every place
+in the roadmap, the SRS and the configs that is now stale, and the spec
+of the shape probe. The stale places are in three classes. **Class A,
+wording only, is applied** to `docs/ROADMAP.md` and `docs/SRS.md` with
+the owner's approval. **Classes B and C are not:** the G0 rows and FR-BEN
+still describe the old benchmark, NFR-04 still names the L4's 22.5 GB,
+and `configs/enos.toml` still has a context of 1,024. Each changes with
+its code or with the probe's result, and none without the owner's
+approval. `docs/RELAY_TURN.md`, `docs/RELAY_ACCEPTANCE.md`,
+`docs/G0_BENCHMARK.md` and the notebooks still speak of members and
+accounts. Every gate config except `bench` still refuses a T4, which is
+now intended.
+
+The order of work, proposed in the spec and not yet approved: the Python
+3.12 environment and the guard; the probe, built and reviewed; the smoke
+run on a free T4; purchase step (a) and the check that the L4 and the
+A100 are selectable; the probe on both; the relay acceptance test and G1.
 
 Still to ask the owner, when it starts to block:
 
-- What the expert said, and then: the precision of runs on T4s (fp16 as
-  the run's precision was recommended), the burn rate of a free runtime
-  (zero, marked free, was recommended), and whether the order of work
-  changes. Until then every gate config except `bench` refuses a T4.
+- The spec of the shape probe and its order of work: the owner's review
+  comes before any code.
+- From the decisions of 5 December 2026: L4 or A100 for G3, from the
+  probe's tokens per unit; and whether the store can hold two flagship
+  checkpoints of 8.46 GB each.
+- The edits in classes B and C of the stale list, each when its code or
+  the probe's result is ready.
+- The derivations of two figures the owner gave: G3 at 180 to 350
+  L4-hours, and Muon's orthogonalisation at about 20% of the arithmetic
+  at depth 24.
 
 - Until the Python 3.12 environment and the guard are built and tried on
   Colab, no training run starts there. The owner decided how on 5 December
@@ -255,8 +297,9 @@ Still to ask the owner, when it starts to block:
   `pyproject.toml`, which calls 3.12 the Colab runtime line, change in the
   same commit as the code.
 - Whether a balance of compute units makes an L4 selectable. Google's
-  pricing page and the runtime dialog disagree. The `accept` config and
-  the acceptance test are written for L4 and A100 in bf16.
+  pricing page and the runtime dialog disagree. Purchase step (a) is the
+  test. The `accept` config and the acceptance test are written for L4
+  and A100 in bf16.
 - What the repository holds from 7 December 2026 on, when the 36 hours are
   over: whether the 0.60 GiB was freed. It decides whether the 100 GB quota
   follows a squash.
@@ -268,8 +311,7 @@ Still to ask the owner, when it starts to block:
 - Two changes to `relay_acceptance.ipynb`: its check part should not need an
   account label and a burn rate, and the upload progress bars bury the
   report.
-- Whether the G0 notebook worked when a member ran it, and what the
-  rehearsal of the acceptance test showed: tokens per second, memory, the
+- What the rehearsal of the acceptance test showed: tokens per second, memory, the
   GPU's name, whether the stop button stops cleanly, and whether the same
   seed twice differs by less than five seeds do.
 
@@ -332,7 +374,7 @@ change the pin, edit both groups in `pyproject.toml`, run `uv lock`, and update
 docs/                 ROADMAP, SRS, diagrams, TRACEABILITY, G0_BENCHMARK, RELAY_TURN,
                       RELAY_ACCEPTANCE, CHECKPOINT_STORE
 docs/implementations/ one document per reviewed piece of work, and its template
-configs/              named configs: tiny (tests), bench (G0), accept (the relay
+configs/              named configs: tiny (tests), bench (the benchmark), accept (the relay
                       acceptance test), g1, g2, enos (provisional)
 notebooks/            g0_benchmark, relay_turn, relay_acceptance; committed without outputs
 registry/             benchmark_log.jsonl, the shared benchmark log; relay_acceptance/,
@@ -353,7 +395,7 @@ src/cassandra_enos/
                       Hugging Face store (hub.py is the only code that talks
                       to Hugging Face) and the store check
   eval/               validation loss, pass lines, result records, evaluating a run
-  bench.py            the G0 benchmark: a batch-size sweep driving the trainer
+  bench.py            the benchmark: a batch-size sweep driving the trainer
   accounts.py         account labels; an email address is refused
   device.py, provenance.py, clock.py, metrics.py, cli.py
 tests/                CPU tests, one file per module; fake_hub.py stands in for

@@ -3,6 +3,30 @@
 5 December 2026 · C-1, C-2, A-1, A-2, NFR-03, NFR-04, FR-BEN-03, FR-RLY-11,
 FR-RLY-17, FR-ABL-01, OI-1 · no code changed
 
+> **Status, later on 5 December 2026: partly superseded.** The owner's
+> decisions in [the decision record](2026-12-05-paid-compute-decisions.md) supersede this
+> document's premise and plan, and nothing below was changed to follow
+> them:
+>
+> - **The premise, T4s only.** The flagship is not trained on free T4
+>   runtimes. Compute is bought on one account.
+> - **"What would have to change"** and **"An order of work that was
+>   proposed, and not adopted".** Neither is the plan. What is stale
+>   now is listed in the decision record.
+> - **The hours in T4-hours, "Units and money" and "How long, by
+>   supply".** The budget is now 265 to 500 L4-hours and 450 to 970
+>   compute units, both estimates. The 5.9 to 8.2 billion tokens become
+>   6.3 to 8.8 billion.
+> - **The "Decisions" table.** The flagship row and the FR-RLY-17 row are
+>   replaced, and the two open rows, precision and burn rate, are closed
+>   or no longer block.
+> - **"Questions for the expert".** 1, 5, 6 and 7 are answered by the
+>   decisions; 2 and 3 go to the shape probe.
+>
+> **Still standing:** Finding 1's two measurements and its reading of the
+> fp16 path, Finding 3's memory estimates until the shape probe replaces
+> them, and Finding 4's facts about Colab.
+
 **This is a set of findings and estimates. Nothing was trained, and the
 roadmap of 1 December 2026 is unchanged:** the owner decided on 5 December
 to keep it and to take these findings to an expert first. Only two
