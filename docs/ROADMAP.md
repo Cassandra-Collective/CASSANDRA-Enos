@@ -2,18 +2,20 @@
 
 1 December 2026 · Mert Efe Şensoy
 
-Cassandra Enos is a dense language model to be trained on pooled student Colab GPUs. The goal is to beat OpenAI's original 1.5B-parameter GPT-2 on the CORE benchmark and release the result as a small chat model. Nothing in this plan has been run yet.
+Revised on 5 December 2026 after the owner's decisions of that day: compute is bought on one account, and the estimate is now 265–500 L4-hours. See [the decision record](implementations/2026-12-05-paid-compute-decisions.md), which also lists the places below that still describe the earlier plan. The text of 1 December is in the repository's history.
+
+Cassandra Enos is a dense language model to be trained on Google Colab compute bought on one account, its cost shared by a team of four students. The goal is to beat OpenAI's original 1.5B-parameter GPT-2 on the CORE benchmark and release the result as a small chat model. Nothing in this plan has been run yet.
 
 ## At a glance
 
 | Item | Plan |
 | --- | --- |
 | Goal | A CORE score above 0.2565, the score of OpenAI's original 1.5B-parameter GPT-2 |
-| Hardware | Pooled student Google Colab hours on L4-class GPUs: about 100–120 L4-hours a month across four accounts |
+| Hardware | Paid Google Colab compute on one account, on an L4 or an A100. Which card carries G3 comes from the shape probe |
 | Architecture | A dense transformer on the public speedrun backbone |
-| Training method | Relay: one run handed between accounts through shared checkpoints |
+| Training method | Relay: one run resumed across sessions from checkpoints in a shared store |
 | End state | A small chat model with a light alignment pass |
-| Estimated compute | 215–410 L4-hours, about two to four pooled months |
+| Estimated compute | 265–500 L4-hours, or 450–970 Colab compute units. Both are estimates |
 | Home | A repository dedicated to Cassandra Enos |
 | Status | The software is under construction. Nothing has been run or timed on a GPU |
 | Name | Enos is the ancient Greek word for [year](https://atlas.perseus.tufts.edu/dictionaries/entry/urn:cite2:scaife-viewer:dictionary-entries.atlas_v1:lsj-35980). A later generation would be written Cassandra Enos 2 |
@@ -26,7 +28,7 @@ Cassandra Enos changes the footing: subword tokens instead of characters, a cura
 
 ## Why train from scratch
 
-The aim is a model that belongs to the team alone: every weight trained by us, from nothing, on our own pooled hours. The aim is not the most useful small assistant for some task. The owner stated this on 2 December 2026.
+The aim is a model that belongs to the team alone: every weight trained by us, from nothing, on compute the team pays for. The aim is not the most useful small assistant for some task. The owner stated this on 2 December 2026.
 
 That choice has a known cost. Fine-tuning an open small model would give a stronger assistant for far less compute. [Qwen2.5-0.5B](https://huggingface.co/Qwen/Qwen2.5-0.5B) is the reference point: 0.49B parameters, a 32,768-token context, an Apache 2.0 licence, from a family pretrained on up to 18 trillion tokens. Its publisher reports 47.5 on MMLU, 41.6 on GSM8K and 30.5 on HumanEval for the base model. A model at GPT-2 XL's CORE score, which is the G3 target, scores close to zero on the last two.
 
@@ -41,33 +43,43 @@ Cassandra Enos passes five gates, and the first four use public definitions so a
 | G0 Benchmark | Tokens per compute unit on T4, L4 and A100, with our own model | none | about 1 h per member |
 | G1 GPT-2 Small line (124M) | Validation loss ≤ 3.28 on FineWeb ([modded-nanogpt](https://github.com/KellerJordan/modded-nanogpt)) | 0.67 min | 3–6 h |
 | G2 GPT-2 Medium line (350M) | Validation loss ≤ 2.92 on FineWeb ([modded-nanogpt](https://github.com/KellerJordan/modded-nanogpt)) | 17.4 min | 30–50 h |
-| G3 GPT-2 XL line (1.5B) | CORE > 0.2565 ([nanochat](https://github.com/karpathy/nanochat) time-to-GPT-2) | 1.65 h | 130–260 h |
+| G3 GPT-2 XL line (1.5B) | CORE > 0.2565 ([nanochat](https://github.com/karpathy/nanochat) time-to-GPT-2) | 1.65 h | 180–350 h |
 | G4 Chat release | Passes a behaviour test registered beforehand, with no drop in chat evaluation | none | 10–25 h |
 
-The L4 column is an estimate, not a measurement. It scales each record by nominal bf16 throughput and adds a 1.5–2× margin, because the records use FP8 and Flash Attention 3, which an L4 cannot run.
+The L4 column is an estimate, not a measurement. It scales each record by nominal bf16 throughput and adds a 1.5–2× margin, because the records use FP8 and Flash Attention 3, which an L4 cannot run. The G3 figure is the exception: the owner re-estimated it on 5 December 2026 by flop arithmetic, from 130–260 h.
 
 Only the model that passes G3 and G4 is named and released. The G1 and G2 runs are internal checkpoints.
 
 ## Roadmap
 
-The work runs in eight steps and comes to roughly 215–410 L4-hours, about two to four pooled months at 100–120 hours a month. Every hour figure is an estimate.
+The work runs in eight steps and comes to roughly 265–500 L4-hours. Every hour figure is an estimate.
 
 1. G0. Each member confirms their compute units, then benchmarks T4, L4 and A100 with the dense baseline. About 1 h each.
 2. Port the dense baseline and the evaluation scripts, then pass the relay acceptance test. About 5–10 h.
 3. G1. 3–6 h.
 4. Ablations in dependency order: data and tokenizer, context length and batch size, public tricks, hashed n-gram table. 35–53 h.
 5. G2. 30–50 h.
-6. Check that the flagship size fits an L4, then pretrain Enos by relay and measure G3. 130–260 h.
+6. Check that the flagship size fits an L4, then pretrain Enos by relay and measure G3. 180–350 h.
 7. Chat fine-tuning with the behaviour set, then chat evaluation and the behaviour test. 10–25 h.
 8. G4. Release Cassandra Enos with a report of what was and was not tested.
 
 ## Compute
 
-One pooled month of 100–120 L4-hours equals roughly 1.5–1.8 hours on the 8×H100 node the public records use. The conversion uses nominal bf16 throughput only: about 990 TFLOPS for an H100 and 121 for an L4.
+Compute is bought on one Colab account, which carries the flagship run, and the team shares the cost. The owner decided this on 5 December 2026, when every member's account turned out to be a free one that offers only a T4. Colab's FAQ also disallows using several accounts to work around usage limits.
 
-- **The pool may be larger than assumed.** [One measurement from March 2026](https://mccormickml.com/2024/04/23/colab-gpus-features-and-pricing/) puts Colab's L4 at 1.71 compute units per hour. At 100 units per account that is about 58 L4-hours each and about 234 pooled. Rates fluctuate, so each member checks their own balance and burn rate at G0.
-- **The A100 may train more per unit.** The same source lists the A100 (40 GB) at 5.40 units per hour, 3.16× the L4's rate, and measured it at 2.75× to 4.7× the L4's speed depending on sequence length. G0 settles this with our own model.
-- **The T4 is the cheapest per hour** at 1.19 units, but it has 15 GB of usable memory and no bf16 support.
+The purchase order, at the prices that account's pages showed on 5 December 2026:
+
+1. One Pay As You Go pack: 100 units for ₺165.60. It shows whether the L4 and the A100 become selectable. If they do not, the plan stops there.
+2. Colab Pro+, ₺826.80 a month for 600 units, with background execution up to 24 hours, when the ablations and G2 are ready to start.
+3. A second Pro+ month only if G3 is still running.
+
+That is ₺165.60 for 100 units, ₺992.40 for 700 and ₺1,819.20 for 1,300. Units expire after 90 days, so nothing is bought ahead of need.
+
+By nominal bf16 throughput alone, about 990 TFLOPS for an H100 and 121 for an L4, 100 L4-hours equal roughly 1.5 hours on the 8×H100 node the public records use.
+
+- **The budget in units.** 265–500 L4-hours at 1.7–1.94 units an hour is 450–970 units. The rates are other people's measurements and have been rising: [one measurement from March 2026](https://mccormickml.com/2024/04/23/colab-gpus-features-and-pricing/) put Colab's L4 at 1.71 compute units per hour. The account's own burn rate is read after the first purchase.
+- **The A100 may train more per unit.** The same source lists the A100 (40 GB) at 5.40 units per hour, 3.16× the L4's rate, and measured it at 2.75× to 4.7× the L4's speed depending on sequence length. The shape probe settles this with our own model.
+- **The T4 is not used for gate runs.** It is the cheapest per hour at 1.19 units, but it has 15 GB of usable memory and no bf16 support.
 
 Proposed split of hours until G2 passes: about 60% ablations, 30% gate runs, 10% reserve. After G2, most hours go to the G3 run.
 
@@ -102,7 +114,7 @@ Weights, gradients and momentum take about 12 bytes per parameter, so a model ne
 
 ## Relay training
 
-One training run is handed between the four accounts through shared checkpoints, so the pooled hours add up to a single sequential run with no averaging penalty. The parallel alternative, [CASSANDRA Chorus](https://github.com/mertefesensoy/CASSANDRA-Chorus), measured a 10.8% bits-per-character penalty on text8 in its Stage 0 simulation, about 6 points of it from local averaging.
+One training run is resumed across Colab sessions from checkpoints in a shared store, so the hours of every session add up to a single sequential run with no averaging penalty. The relay was designed to hand a run between four accounts; with compute on one account it is crash recovery between that account's sessions, and its protocol is unchanged. The parallel alternative, [CASSANDRA Chorus](https://github.com/mertefesensoy/CASSANDRA-Chorus), measured a 10.8% bits-per-character penalty on text8 in its Stage 0 simulation, about 6 points of it from local averaging.
 
 Proposed protocol:
 
@@ -178,7 +190,7 @@ Four things are deliberately left out of this model. Reinforcement learning was 
 
 Eight questions are open and one is settled. None blocks the first benchmark.
 
-- [ ] Each account's real compute units and L4-hours, measured at G0
+- [ ] The paying account's real compute units and burn rate per GPU type, read after the first purchase
 - [x] Checkpoint store: a private Hugging Face repository, decided on 1 December 2026. Not yet built or tried
 - [ ] An owner for each workstream
 - [ ] The split of hours between ablations and gate runs
@@ -195,7 +207,8 @@ Nothing in this plan has been run; it rests on published figures and arithmetic.
 - L4-hour estimates scale published 8×H100 times by nominal bf16 throughput with a 1.5–2× margin. No Cassandra code was timed on a T4, L4 or A100.
 - Whether nanochat's depth-24 to depth-26 models fit a 22.5 GB L4 at a usable batch size was not checked. The 12 bytes per parameter figure is arithmetic.
 - Ablation hours assume one L4-hour per run. The 10–25 hour figure for fine-tuning is scaled from older nanochat runs recalled from memory; the current README gives no per-stage timings.
-- Colab unit rates come from one author's measurement in March 2026, in one region.
+- Colab unit rates come from one author's measurement in March 2026, in one region. Later reports put the L4 at up to 1.94 units an hour, and the rates have been rising.
+- The 180–350 L4-hours for G3 and the 450–970 units are the owner's estimates of 5 December 2026. The derivation of the first is not yet in the repository. Whether a unit balance makes the L4 and the A100 selectable is not known until the first pack is bought.
 - That the 3.28 and 2.92 lines use the GPT-2 tokenizer is from memory and should be confirmed in the modded-nanogpt code.
 - The MoE results quoted under Out of scope come from other backbones, optimizers and hardware.
 - No prior-work survey has been done for the four ablations.

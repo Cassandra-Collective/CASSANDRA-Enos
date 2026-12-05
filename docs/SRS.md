@@ -8,11 +8,11 @@ This specification states what the Cassandra Enos software must do to train, eva
 
 ### Purpose
 
-This document specifies the software that trains, evaluates and releases Cassandra Enos, a dense language model built by a four-person team on pooled Google Colab GPU time. It turns the Cassandra Enos Roadmap Plan into requirements that can each be checked, and it is the reference for what to build and how each part is accepted.
+This document specifies the software that trains, evaluates and releases Cassandra Enos, a dense language model built by a four-person team on Google Colab compute bought on one account. It turns the Cassandra Enos Roadmap Plan into requirements that can each be checked, and it is the reference for what to build and how each part is accepted.
 
 ### Scope
 
-The system covers the whole pipeline: hardware benchmark, tokenizer and data, the model, training, relay training across four accounts, evaluation, ablations, chat fine-tuning, the behaviour set and its test, a chat command line, and release.
+The system covers the whole pipeline: hardware benchmark, tokenizer and data, the model, training, relay training across sessions, evaluation, ablations, chat fine-tuning, the behaviour set and its test, a chat command line, and release.
 
 It does not cover mixture-of-experts models, pooled parallel training, reinforcement learning, languages other than English, safeguards around a deployed model, or any hosted service or web interface.
 
@@ -46,9 +46,9 @@ The four team members who build and run the system, and readers of the public re
 | L4-hour | One hour of one NVIDIA L4 GPU on Colab. |
 | Compute unit | Colab's billing unit. The number burned per hour differs by GPU type. |
 | Run | One training job, defined by a config, a seed and a code commit. |
-| Segment | The part of a run trained in one Colab session by one account. |
-| Relay | Training one run as a chain of segments handed between accounts. |
-| Baton | The record that names which account may train a run right now. |
+| Segment | The part of a run trained in one Colab session. |
+| Relay | Training one run as a chain of segments, each resumed from the checkpoint the last one left. |
+| Baton | The record that names which session, under which account label, may train a run right now. |
 | Checkpoint | Everything needed to continue a run: weights, optimizer state, schedule step, data cursor, random-number state, config hash and code commit. |
 | CORE | The base-model score computed by nanochat's evaluation script. |
 | Base model | The pretrained model before chat fine-tuning. |
@@ -197,7 +197,7 @@ The benchmark is gate G0. It tells each member how many tokens one compute unit 
 
 ## Relay requirements
 
-Relay training hands one run between the four accounts through shared checkpoints. The baton keeps two accounts from training the same run at once, and the checkpoint makes the next segment continue exactly where the last one stopped.
+Relay training resumes one run across Colab sessions through shared checkpoints. Since 5 December 2026 compute is bought on one account, so the relay is crash recovery between that account's sessions; the requirements below were written for four accounts and are unchanged. The baton keeps two sessions from training the same run at once, and the checkpoint makes the next segment continue exactly where the last one stopped.
 
 ![Only the baton holder trains, and a dead session never hands over by itself](img/srs-baton-states.png)
 
@@ -420,13 +420,13 @@ A version is an opaque token that a caller may only compare and hand back. A bac
 | ID | Constraint |
 | --- | --- |
 | C-1 | **Hardware.** One GPU per session. The L4, with 22.5 GB usable, is the reference. The T4 has 15 GB and no bf16. The A100 is used only if G0 shows it is better value per compute unit. |
-| C-2 | **Compute.** The working figure is 100–120 L4-hours a month, pooled across four accounts. The roadmap totals about 215–410 L4-hours. |
+| C-2 | **Compute.** Compute is bought on one Colab account, in the order the roadmap gives: a 100-unit pack first, then Colab Pro+ by the month. The roadmap totals about 265–500 L4-hours, an estimate. |
 | C-3 | **Sessions.** A Colab session can end without warning and has a time limit. Nothing on the session's disk survives it. |
 | C-4 | **No special kernels.** No FP8, Flash Attention 3 or custom GPU kernels. |
 | C-5 | **Codebase.** New code. The CORE evaluation is the only code reused from another project. The GPT-2 vocabulary files are kept in the repository with their notice. |
 | C-6 | **Licence.** Apache-2.0 for the repository. |
 | C-7 | **Language.** English only. |
-| C-8 | **Team.** Four people. Any one of them must be able to take a relay turn without help from the others. |
+| C-8 | **Team.** Four people. The holder of the paying account runs every session; the others share the cost, the code and the review. A relay turn must need no help from anyone else. |
 
 ### Assumptions
 
@@ -434,7 +434,7 @@ None of these has been measured. Each names what changes if it turns out wrong.
 
 | ID | Assumption | If it is wrong |
 | --- | --- | --- |
-| A-1 | The pool gives 100–120 L4-hours a month. | The calendar stretches. No requirement changes. |
+| A-1 | An L4 burns 1.7–1.94 compute units an hour, and a unit balance makes the L4 and the A100 selectable. | The units to buy change. If the cards are not selectable, buying stops after the first pack. No requirement changes. |
 | A-2 | The Enos config fits an L4 at a useful batch size. | Depth or context length is reduced and G3 is re-estimated. |
 | A-3 | The public recipes hold up on an L4 without FP8, Flash Attention 3 or custom kernels, within the roadmap's 1.5–2× margin. | Gate estimates grow. The third ablation measures the gap. |
 | A-4 | A relayed run matches an uninterrupted one within the spread between seeds. | No gate run starts until the cause is fixed (FR-RLY-18). |
@@ -490,7 +490,7 @@ A gate is accepted when its evidence is in the repository and its result record 
 | G0 benchmark on T4, L4 and A100 | FR-BEN-01 to 05 |
 | G1 and G2 on FineWeb with the GPT-2 tokenizer | FR-DAT-01, FR-EVL-01 |
 | Tokenizer reserves conversation and tool tokens before pretraining | FR-DAT-03, FR-FTN-03 |
-| Relay training across four accounts | FR-RLY-01 to 15, NFR-02, NFR-05, NFR-12 |
+| Relay training across sessions | FR-RLY-01 to 15, NFR-02, NFR-05, NFR-12 |
 | Checkpoint contents; saved every 20–30 minutes and at session end | FR-RLY-01, FR-RLY-02 |
 | Baton file and a run-log line per segment | FR-RLY-05 to 08, FR-RLY-12 |
 | Relay acceptance test, including one mixed-GPU relay | FR-RLY-16 to 18 |
@@ -519,9 +519,9 @@ Requirements that do not appear in this table have no roadmap source. They are e
 | R-6 | Colab changes its GPUs, limits or unit prices. | Estimates and budgets shift. | The benchmark can be rerun at any time (FR-BEN); accounting comes from the run log (NFR-15). |
 | R-7 | Generated behaviour data is poor, or the generator's licence forbids training on it. | G4 is delayed. | Licence check first (FR-FTN-07), review sampling (FR-FTN-06), provenance on every item (FR-FTN-05). |
 | R-8 | The behaviour set costs chat quality or causes over-refusal. | G4 fails. | Harmless look-alike prompts (FR-FTN-09), the chat-evaluation tolerance (FR-FTN-12), the hold rule (FR-FTN-13). |
-| R-9 | A member's account loses access in the middle of a run. | The run stalls. | Explicit takeover of a stale baton by any other member (FR-RLY-08). |
+| R-9 | The paying account loses access in the middle of a run. | The run stalls until compute is bought on another account. | The run lives in the checkpoint store, not in the account: another member takes the stale baton over by command (FR-RLY-08) and resumes. |
 | R-10 | A leaked token gives write access to the checkpoint store. | Weights are corrupted or replaced. | Secrets handling (NFR-07), limited access (NFR-08), checksums and safe loading (NFR-09). |
-| R-11 | The hour estimates are scaled from 8×H100 records and not measured. | The total could pass 410 L4-hours. | G0 and G1 measure real throughput before the larger gates are committed to. |
+| R-11 | The hour estimates are scaled from 8×H100 records and not measured. | The total could pass 500 L4-hours. | G0 and G1 measure real throughput before the larger gates are committed to. |
 
 ## Open issues
 
@@ -529,10 +529,10 @@ The first seven come from the roadmap. The last four were found while writing th
 
 | ID | Issue | Blocks | From |
 | --- | --- | --- | --- |
-| OI-1 | Each account's real compute units per month, and its burn rate per GPU type. | FR-BEN-02, NFR-15 | Roadmap |
+| OI-1 | The paying account's real compute units, and its burn rate per GPU type. | FR-BEN-02, NFR-15 | Roadmap |
 | OI-2 | The checkpoint store backend: a private Hugging Face repository or a shared Drive. **Resolved on 1 December 2026:** a private Hugging Face repository, built behind the storage interface after the local-folder backend passes the relay tests. Still to be measured on the real repository: capacity against the account quota, upload speed from Colab, and the conditional write. The repository is `cassandra-collective/enos-checkpoints`. The backend is built and is tested only against a stand-in; `enos relay check-store` is how a member measures those three. It ran on the real repository twice on 5 December 2026, the second time with the squash: every line passed, and upload was 53.2 and 50.4 MB per second from one 256 MB file. Capacity against the quota after a squash is still to be measured. | NFR-06 until the capacity is sized | Roadmap |
 | OI-3 | Workstream owners. | Every requirement group | Roadmap |
-| OI-4 | The split of hours between members and gates. | NFR-15 | Roadmap |
+| OI-4 | The split of compute units between gates. | NFR-15 | Roadmap |
 | OI-5 | Behaviour-test pass lines for each category. | FR-FTN-10, G4 | Roadmap |
 | OI-6 | Which open-weight model expands the seeds, and its licence check. | FR-FTN-04, FR-FTN-07 | Roadmap |
 | OI-7 | The rest of the fine-tuning data mix. | FR-FTN-02 | Roadmap |
@@ -548,7 +548,7 @@ These are not open decisions, because the four ablations set them: the Enos corp
 ### Not verified
 
 - Implementation has started. [TRACEABILITY.md](TRACEABILITY.md) lists what is built and tested, and every test so far runs on a CPU. No requirement has been verified on Colab hardware, and this document has been checked only by reading it against the roadmap.
-- Every hour estimate and gate figure is carried from the roadmap. The roadmap scales public 8×H100 records by nominal throughput, and nothing has been measured on an L4.
+- Every hour estimate and gate figure is carried from the roadmap. The roadmap scales public 8×H100 records by nominal throughput, and nothing has been measured on an L4. The G3 figure of 180–350 L4-hours is the owner's re-estimate of 5 December 2026 by flop arithmetic; its derivation is not in the repository.
 - Whether the Enos config fits a 22.5 GB L4 is not verified.
 - That the G1 and G2 lines are defined on FineWeb with the GPT-2 tokenizer is from memory, to be confirmed in modded-nanogpt's code.
 - nanochat's licence and script layout were read from its repository page on 1 December 2026. Its CORE script was not read line by line, so the work needed to port it is unknown.
