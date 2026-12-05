@@ -1,4 +1,6 @@
-# Running the G0 benchmark
+# Running the benchmark
+
+**This is no longer gate G0.** Since 5 December 2026 gate G0 is the shape probe: see [G0_PROBE.md](G0_PROBE.md). The benchmark and its notebook stay as a tool, and the rest of this guide is as it was written when the benchmark was G0, for four members on three GPU types.
 
 G0 is the first gate. It has no pass line: it measures how many tokens one
 Colab compute unit buys on each GPU type, with our own model. The team uses

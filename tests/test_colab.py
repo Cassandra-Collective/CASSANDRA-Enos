@@ -45,7 +45,10 @@ VARIABLES = {
     "RECORD_DIR": "/content/relay_acceptance",
     "MIXED_ARG": "--mixed accept-mixed",
     "TEST": "accept",
+    "UNITS_SPENT": "0.0",
+    "SMOKE_FLAG": "--smoke",
 }
+PROBE = REPO / "notebooks" / "g0_probe.ipynb"
 TURN = REPO / "notebooks" / "relay_turn.ipynb"
 ACCEPTANCE = REPO / "notebooks" / "relay_acceptance.ipynb"
 SEED_RUNS = [f"accept-seed{seed}" for seed in range(5)]
@@ -212,6 +215,7 @@ def test_an_environment_keeps_its_commands_where_the_platform_puts_them(tmp_path
 
 def test_the_notebooks_exist() -> None:
     assert REPO / "notebooks" / "g0_benchmark.ipynb" in NOTEBOOKS
+    assert PROBE in NOTEBOOKS
     assert TURN in NOTEBOOKS
     assert ACCEPTANCE in NOTEBOOKS
 
@@ -416,8 +420,8 @@ def test_the_acceptance_notebook_needs_one_full_commit_for_every_run() -> None:
     assert "!git checkout" not in "\n".join(lines) or "{REVISION}" in "\n".join(lines)
 
 
-@pytest.mark.parametrize("notebook", [TURN, ACCEPTANCE], ids=lambda path: path.name)
-def test_a_relay_notebook_hands_the_token_on_without_showing_it(notebook: Path) -> None:
+@pytest.mark.parametrize("notebook", [TURN, ACCEPTANCE, PROBE], ids=lambda path: path.name)
+def test_a_notebook_with_a_store_hands_the_token_on_without_showing_it(notebook: Path) -> None:
     """NFR-07: the token goes from Colab's secrets to the environment, and nowhere else."""
     lines = [line.strip() for line in code_lines(notebook)]
     handover = 'os.environ["HF_TOKEN"] = userdata.get("HF_TOKEN")'
@@ -473,6 +477,39 @@ def test_the_acceptance_config_is_ready_and_fits_what_the_test_needs() -> None:
     t4 = DeviceInfo("cuda", "Tesla T4", "T4", 15 * 10**9, ("fp16", "fp32"))
     with pytest.raises(PrecisionMismatchError):
         resolve_precision("bf16", t4, allow_mixed=config.train.allow_mixed_precision)
+
+
+def test_the_probe_notebook_runs_everything_from_one_cell_with_one_command() -> None:
+    """Gate G0: one entry point, and one notebook cell that runs everything."""
+    cells = code_cells(PROBE)
+    running = [cell for cell in cells if any(line.startswith("!enos") for line in cell)]
+    assert len(running) == 1
+    (cell,) = running
+    # The same cell gets the code, installs it and hands the token on.
+    assert "!python tools/colab_install.py" in cell
+    assert 'os.environ["HF_TOKEN"] = userdata.get("HF_TOKEN")' in [line.strip() for line in cell]
+    (command,) = enos_commands(PROBE)
+    assert command.handler.__name__ == "_probe"
+    # The card decides the plan. The notebook names neither a grid nor a budget
+    # of its own, so the command's own limits apply: its time target and 8 units.
+    assert command.grid == "auto"
+    assert command.minutes is None
+    assert command.max_units == 8.0
+    assert command.account == "member-a"
+    # The rate Colab shows goes into every line of the results file.
+    assert command.burn_rate == 1.71
+    assert command.units_spent == 0.0
+    assert command.redo is False
+    assert command.past_first_contact is False
+    assert command.allow_dirty is False
+    lines = code_lines(PROBE)
+    # A smoke run is asked for by one setting, and measures nothing.
+    assert "SMOKE = False" in lines
+    assert 'SMOKE_FLAG = "--smoke" if SMOKE else ""' in lines
+    assert "BURN_RATE = 0.0" in lines
+    assert any("SMOKE or BURN_RATE > 0" in line for line in lines)
+    # The results file a session leaves is offered for download.
+    assert 'files.download("/content/CASSANDRA-Enos/local/probe/g0/results.jsonl")' in lines
 
 
 def test_the_benchmark_notebook_runs_both_passes() -> None:
