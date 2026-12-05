@@ -228,9 +228,9 @@ bash scripts/check.sh
 ```
 
 The full check, on the tree this document was committed with: lock, format,
-lint, types, secret scan and tests. 860 passed, 1 skipped, in 7 minutes 15
-seconds (measured once, on the laptop's CPU). The skipped test compiles a
-model and needs a C++ compiler that is not on this laptop's path.
+lint, types, secret scan and tests. 861 passed, 2 skipped, in 7 minutes 19
+seconds (measured once, on the laptop's CPU). The two skipped tests compile
+a model and need a C++ compiler that is not on this laptop's path.
 
 | What | Test |
 | --- | --- |
@@ -246,16 +246,24 @@ model and needs a C++ compiler that is not on this laptop's path.
 | Through the turn: a compiled first segment and a compiled later segment are refused before the claim, and the store is unchanged | `tests/test_turn.py::test_a_gate_run_does_not_start_without_the_acceptance_record` |
 | The card check, executed with a stand-in for `nvidia-smi`, against the card names of 5 December 2026 | `tests/test_colab.py::test_a_notebook_stops_when_colab_connected_another_card` |
 | The acceptance notebook trains, evaluates and compares exactly its runs, and compiles the two it should | `tests/test_colab.py::test_the_acceptance_notebook_trains_the_runs_the_test_is_made_of` and the tests beside it |
+| A compiled run and a compiled relay through `run_turn`, the run log and `accept`, with the model standing in for its compiled form; a relay with one plain segment is refused | `tests/test_relay_acceptance.py::test_the_compiled_runs_go_through_the_turn_the_run_log_and_the_comparison` |
+| A real compile through the turn, and a second compiled segment that resumes from the first's checkpoint | `tests/test_turn.py::test_a_compiled_segment_trains_and_the_next_resumes_from_its_checkpoint` (skipped without a compiler) |
 
 **Not verified.**
 
 - Anything on a GPU or on Colab: the notebooks' new cells, the card check
   against a real `nvidia-smi`, a compiled run through the relay, a compiled
   run resumed from a checkpoint.
-- A compiled gate segment that is *allowed*. It would compile, which needs a
-  compiler the Windows laptop does not have on its path; CI on Linux has
-  one, but no test takes that path yet. The refusal is tested at both
-  places, and the allowing verdict at the guard.
+- A really compiled segment, on this laptop: it has no C++ compiler on its
+  path. `tests/test_turn.py::test_a_compiled_segment_trains_and_the_next_resumes_from_its_checkpoint`
+  compiles for real and is skipped here; CI on Linux is its first run. The
+  path a compiled segment takes through the turn, the run log and the
+  comparison is tested on every platform with the model standing in for
+  its compiled form.
+- A compiled *gate* segment that is allowed. The refusal is tested at both
+  places, and the allowing verdict at the guard, on a committed record.
+- Anything on Linux. The pull request's CI is the first run of this piece
+  there.
 - Whether a compiled run really lands within the tolerance. That is what
   the acceptance test on Colab is for.
 - That 1.15 is enough with validation running beside training, which was
@@ -263,6 +271,26 @@ model and needs a C++ compiler that is not on this laptop's path.
 - That an old baton or run log written by this code is read by older code.
   It is not: the new field is unknown to it. A run is not expected to move
   back to older code.
+
+**Validation and `torch.compile`.** The trainer validates with the plain
+model (`Trainer.validate` passes `self.model`), and `enos eval` loads a
+plain model too. So a compiled segment compiles once, at its first training
+step, and a validation pass causes no second compile. Read in the code; not
+timed.
+
+**Left as they are, for the owner.** These lines still describe the plan
+before 5 December 2026, and each is a statement of its own, not a
+restatement of the five requirements reworded here:
+
+- G0 as a probe on the L4 **and the A100**: the SRS's gate workflow row, its
+  gate acceptance row and its traceability row, FR-BEN-07 and FR-BEN-10,
+  and the roadmap's G0 row and step 1. No A100 session ran; a G4 session
+  did. Whether G0 closes as it is, is the owner's to say.
+- C-1 (the L4 as the reference, the A100 as the alternative) and NFR-03
+  (T4, L4 and A100): the card for G3 is chosen after G2, and the G4 exists.
+- A-1 (1.7 to 1.94 units an hour) and the roadmap's unit budget, purchase
+  order and hours: the L4's rate was 2.73.
+- The roadmap's lines on a 22.5 GB L4 and on the second ablation.
 
 ## Related Docs
 

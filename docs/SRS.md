@@ -503,7 +503,7 @@ A gate is accepted when its evidence is in the repository and its result record 
 | Relay training across sessions | FR-RLY-01 to 15, NFR-02, NFR-05, NFR-12 |
 | Checkpoint contents; saved every 20–30 minutes and at session end | FR-RLY-01, FR-RLY-02 |
 | Baton file and a run-log line per segment | FR-RLY-05 to 08, FR-RLY-12 |
-| Relay acceptance test, including one mixed-GPU relay | FR-RLY-16 to 18 |
+| Relay acceptance test, with a compiled run and a compiled relay; a mixed-GPU relay is optional | FR-RLY-16 to 18 |
 | Four ablations at equal L4-hours with three seeds | FR-ABL-01 to 07, FR-MOD-05, FR-MOD-06 |
 | Pass lines registered before each gate | FR-EVL-05, FR-ABL-02, FR-FTN-10 |
 | G3 by CORE from nanochat's script, all tasks, no caps | FR-EVL-02, FR-EVL-03 |

@@ -5,6 +5,8 @@ fp32 with the tiny model, a fake clock and the local-folder store.
 """
 
 import json
+import os
+import shutil
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -574,6 +576,30 @@ def test_a_refusal_after_the_claim_releases_the_baton_and_leaves_a_line(
     refused = read_run_log(storage, RUN)[-1]
     assert (refused.account, refused.stop_reason, refused.epoch) == ("member-c", "refused", 3)
     assert refused.tokens_trained == 0
+
+
+@pytest.mark.skipif(
+    os.name == "nt" and shutil.which("cl") is None,
+    reason="torch.compile on Windows needs the Microsoft C++ compiler (cl), which is not on PATH",
+)
+def test_a_compiled_segment_trains_and_the_next_resumes_from_its_checkpoint(
+    storage: LocalFolderStorage, turn: Turn
+) -> None:
+    """A real compile, through the whole turn, twice: start, then resume.
+
+    Checkpoints come from the plain model, so the second compiled segment
+    loads what the first saved. A run that belongs to no gate needs no
+    acceptance record to compile.
+    """
+    first = turn(storage, compile_model=True)
+    second = turn(storage, compile_model=True, account="member-b")
+    assert (first.record.compiled, second.record.compiled) == (True, True)
+    assert (first.record.start_step, first.record.end_step) == (0, 6)
+    assert (second.record.start_step, second.record.end_step) == (6, 12)
+    assert [line.compiled for line in read_run_log(storage, RUN)] == [True, True]
+    # A plain segment continues the same run.
+    third = turn(storage, account="member-c")
+    assert (third.record.compiled, third.record.start_step) == (False, 12)
 
 
 # The gate-run guard (FR-RLY-18)

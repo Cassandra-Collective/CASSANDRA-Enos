@@ -1,20 +1,25 @@
-# The relay acceptance test (FR-RLY-16, FR-RLY-17): the gate G1 model shape
+# The relay acceptance test (FR-RLY-16): the gate G1 model shape
 # (depth 12, width 768) with the GPT-2 vocabulary, trained on the small
 # synthetic corpus so that nothing is downloaded. It is the benchmark model
 # with a schedule of its own. See docs/RELAY_ACCEPTANCE.md.
 #
-# Nothing here has run on a GPU. The values marked "proposed" are guesses:
+# No run of this config has been made on a GPU. The values marked "proposed"
+# are guesses:
 #
 # - total_steps is meant to make one run take about ten minutes on an L4.
-#   Nobody has measured an L4 yet. Measure steps per second in the rehearsal
-#   and set it once, in one commit, before the test starts. It is part of the
-#   config hash, so every run of the test must use the same value.
+#   The shape probe's first contact trained this model at this batch on an L4
+#   on 5 December 2026: 16,324 tokens a second over its 50 steps, the first
+#   ones included (measured once, PyTorch 2.10.0+cu128, bf16). That gives
+#   1,196 steps for ten minutes, so 1,200 stands for now. Measure a whole run
+#   in the rehearsal and set it once, in one commit, before the test starts.
+#   It is part of the config hash, so every run of the test must use the same
+#   value.
 # - The corpus is about 97,000 tokens and a step reads 8,192, so the model
 #   sees it about a hundred times. Its loss says nothing about language. The
 #   test only compares runs with each other.
 #
-# bf16 is the run's precision and mixing is not allowed, so an L4 and an A100
-# train exactly this config. A T4 has no native bf16 and is refused.
+# bf16 is the run's precision and mixing is not allowed, so every card with
+# native bf16 trains exactly this config. A T4 has none and is refused.
 #
 # This config names no gate: the acceptance test is what lets gate runs start.
 
