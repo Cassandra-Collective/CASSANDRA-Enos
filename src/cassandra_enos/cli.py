@@ -1,8 +1,8 @@
 """The ``enos`` command line.
 
 Each SRS command is a subcommand, added by the milestone that implements it.
-Built so far: ``config``, ``tokenizer``, ``data``, ``bench``, ``train``,
-``relay`` and ``eval``.
+Built so far: ``config``, ``tokenizer``, ``data``, ``bench``, ``probe``,
+``train``, ``relay`` and ``eval``.
 """
 
 import argparse
@@ -54,6 +54,18 @@ from cassandra_enos.model import (
     count_parameters,
     estimate_training_memory,
 )
+from cassandra_enos.probe.harness import (
+    DEFAULT_MAX_UNITS,
+    DEFAULT_NAME,
+    DEFAULT_TASK_TIMEOUT_MINUTES,
+    STORE_PATIENCE_SECONDS,
+    ProbeError,
+    ProbeOptions,
+    run_probe,
+)
+from cassandra_enos.probe.plan import MODES, PlanError, build_plan
+from cassandra_enos.probe.plan import describe as describe_plan
+from cassandra_enos.probe.results import ResultsError
 from cassandra_enos.provenance import UNKNOWN_COMMIT, ProvenanceError, read_code_state, repo_root
 from cassandra_enos.pyguard import python_refusal
 from cassandra_enos.relay.acceptance import (
@@ -95,6 +107,7 @@ _GIB = 1 << 30
 DEFAULT_CACHE_DIR = Path("local") / "cache"
 DEFAULT_BENCH_DIR = Path("local") / "bench"
 DEFAULT_SCRATCH_DIR = Path("local") / "relay"
+DEFAULT_PROBE_DIR = Path("local") / "probe"
 DEFAULT_RESULTS_DIR = Path("local") / "results"
 STORE_VARIABLE = "ENOS_STORE"
 # The exit code of a turn that stopped because the session was taken over.
@@ -259,10 +272,45 @@ def _bench(args: argparse.Namespace) -> int:
     return 0
 
 
+def _probe(args: argparse.Namespace) -> int:
+    if args.plan:
+        if args.grid == "auto":
+            raise CommandError("--plan prints one plan: name it with --grid")
+        for line in describe_plan(build_plan(args.grid)):
+            print(line)
+        return 0
+    if not args.account:
+        raise CommandError("--account is required: a label for the account, never an email")
+    report = run_probe(
+        # A write that fails is given up on sooner than the relay would: the
+        # line is on local disk already, and the GPU is waiting.
+        _open_store(args.store, retry_seconds=STORE_PATIENCE_SECONDS),
+        ProbeOptions(
+            account=args.account,
+            burn_rate=args.burn_rate,
+            smoke=args.smoke,
+            grid=args.grid,
+            minutes=args.minutes,
+            max_units=args.max_units,
+            units_spent=args.units_spent,
+            name=args.name,
+            scratch=Path(args.scratch_dir),
+            allow_dirty=args.allow_dirty,
+            redo=args.redo,
+            past_first_contact=args.past_first_contact,
+            simulate_oom_from=args.simulate_oom_from,
+            task_timeout_minutes=args.task_timeout_minutes,
+        ),
+    )
+    return 0 if report.complete else 1
+
+
 _HUB_REPOSITORY = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._-]*")
 
 
-def _open_store(value: str | None, *, hub_atomic: bool = False) -> Storage:
+def _open_store(
+    value: str | None, *, hub_atomic: bool = False, retry_seconds: float | None = None
+) -> Storage:
     """The checkpoint store named by ``--store`` or the ENOS_STORE variable.
 
     ``hf:<organisation>/<name>`` is a Hugging Face repository; the token is
@@ -271,6 +319,8 @@ def _open_store(value: str | None, *, hub_atomic: bool = False) -> Storage:
 
     ``hub_atomic`` says whether a baton claim may rely on the Hugging Face
     store's conditional write alone (``relay.hub_conditional_write_atomic``).
+    ``retry_seconds`` is how long one write to the Hugging Face store is
+    retried; None leaves the store's own five minutes.
     """
     spec = value or os.environ.get(STORE_VARIABLE, "")
     if not spec:
@@ -283,7 +333,9 @@ def _open_store(value: str | None, *, hub_atomic: bool = False) -> Storage:
             raise CommandError(
                 f"a Hugging Face store is named hf:<organisation>/<repository>, not {spec!r}"
             )
-        return HubStorage(HuggingFaceHub(rest), atomic=hub_atomic)
+        if retry_seconds is None:
+            return HubStorage(HuggingFaceHub(rest), atomic=hub_atomic)
+        return HubStorage(HuggingFaceHub(rest), atomic=hub_atomic, retry_seconds=retry_seconds)
     return LocalFolderStorage(Path(rest if separator and scheme == "local" else spec))
 
 
@@ -703,6 +755,72 @@ def build_parser() -> argparse.ArgumentParser:
             f"Default: the {STORE_VARIABLE} variable",
         )
 
+    probe = commands.add_parser(
+        "probe",
+        help="gate G0: first contact with a GPU, and a grid of model shapes on random tokens",
+    )
+    probe.add_argument("--account", help="a label for your account, never an email address")
+    probe.add_argument(
+        "--burn-rate",
+        type=float,
+        metavar="UNITS_PER_HOUR",
+        help="compute units per hour this runtime burns, as Colab shows it. Required to "
+        "measure; a smoke run on a free runtime has none",
+    )
+    probe.add_argument(
+        "--smoke",
+        action="store_true",
+        help="try the software on whatever GPU this is. Measures nothing and counts for nothing",
+    )
+    probe.add_argument(
+        "--grid",
+        choices=["auto", *MODES],
+        default="auto",
+        help="the plan to run. auto: full on an L4, reduced on an A100, tiny on a CPU",
+    )
+    probe.add_argument(
+        "--minutes", type=float, help="how long this session may take (default: the plan's target)"
+    )
+    probe.add_argument(
+        "--max-units",
+        type=float,
+        default=DEFAULT_MAX_UNITS,
+        help="stop before the probe as a whole passes this many compute units",
+    )
+    probe.add_argument(
+        "--units-spent",
+        type=float,
+        help="units the probe spent before this session, from Colab's balance. The command "
+        "also counts earlier sessions by its own clock and uses the larger figure",
+    )
+    probe.add_argument("--name", default=DEFAULT_NAME, help="the probe's name in the store")
+    probe.add_argument("--scratch-dir", default=str(DEFAULT_PROBE_DIR))
+    probe.add_argument(
+        "--allow-dirty",
+        action="store_true",
+        help="run with uncommitted code changes; every line says so",
+    )
+    probe.add_argument(
+        "--redo", action="store_true", help="run every task again, whatever is recorded"
+    )
+    probe.add_argument(
+        "--past-first-contact",
+        action="store_true",
+        help="run the grid although the first contact was not in order",
+    )
+    probe.add_argument(
+        "--simulate-oom-from",
+        type=int,
+        metavar="MICRO_BATCH",
+        help="on the CPU trial only: cells at this micro-batch and above raise out of memory",
+    )
+    probe.add_argument("--task-timeout-minutes", type=float, default=DEFAULT_TASK_TIMEOUT_MINUTES)
+    probe.add_argument(
+        "--plan", action="store_true", help="print the plan named by --grid and run nothing"
+    )
+    store_argument(probe)
+    probe.set_defaults(handler=_probe)
+
     train = commands.add_parser(
         "train", help="take one relay turn: claim, resume, train, save, release"
     )
@@ -865,9 +983,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         ManifestError,
         MemoryEstimateError,
         PassLineError,
+        PlanError,
         PrecisionMismatchError,
+        ProbeError,
         ProvenanceError,
         RecordError,
+        ResultsError,
         ResumeRefusedError,
         RunLogError,
         ShardFormatError,

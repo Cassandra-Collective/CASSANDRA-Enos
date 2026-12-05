@@ -95,7 +95,7 @@ Chat fine-tuning is the trainer and the relay layer run again with a different d
 
 | Subsystem | Responsibility | Requirements |
 | --- | --- | --- |
-| Benchmark | Measures tokens per second, memory and tokens per compute unit on each GPU type | FR-BEN |
+| Probe and benchmark | The probe is gate G0: a first contact with a GPU, then what fits, how fast, and what a step costs, for a grid of model shapes. The benchmark measures tokens per second, memory and tokens per compute unit of one config | FR-BEN |
 | Tokenizer | Trains and loads the vocabulary; reserves conversation and tool tokens | FR-DAT |
 | Data pipeline | Downloads, verifies and tokenises shards; serves batches from a resumable cursor | FR-DAT |
 | Model | The dense transformer, sized by depth, with switchable components | FR-MOD |
@@ -124,12 +124,12 @@ Work moves through ten steps and stops at five gates. A step starts only when th
 
 *Gate workflow · ten steps, five gates, four failure paths*
 
-G0 has no pass line: it is a measurement that decides which GPU type the later runs use. The failure paths for G1, G2 and G3 are proposals. The roadmap fixes only what happens when G4 fails.
+G0 has no pass line: it is a measurement. It decides the context length of Enos, the card for G3 and the micro-batch of every gate run. The failure paths for G1, G2 and G3 are proposals. The roadmap fixes only what happens when G4 fails.
 
 | Step | Starts when | Done when | If it fails |
 | --- | --- | --- | --- |
-| G0 Benchmark | The benchmark runs on any free GPU | Each member's tokens per compute unit are logged for T4, L4 and A100 | Not pass or fail |
-| Baseline port and relay test | G0 is logged | The dense baseline trains and the relay acceptance test passes | The relay is fixed before any gate run |
+| G0 Shape probe | Compute is bought, and the L4 or the A100 can be selected | The first contact is in order, and the grid is recorded for the L4 and the reduced grid for the A100 | Not pass or fail. If neither card can be selected, nothing else runs |
+| Baseline port and relay test | G0 is recorded | The dense baseline trains and the relay acceptance test passes | The relay is fixed before any gate run |
 | G1 | The relay test has passed and the pass line is registered | Validation loss ≤ 3.28 | Fix the baseline and rerun |
 | Ablations | G1 has passed | All four have a decision by their registered rule | An ablation with no clear winner keeps the baseline setting **(proposed)** |
 | G2 | The ablation decisions are recorded | Validation loss ≤ 2.92 | Fix and rerun |
@@ -143,7 +143,9 @@ G0 has no pass line: it is a measurement that decides which GPU type the later r
 
 ### Benchmark (FR-BEN)
 
-The benchmark is gate G0. It tells each member how many tokens one compute unit buys on each GPU type, which decides the hardware every later run uses.
+Gate G0 is the shape probe: the first contact with a paid GPU. It has no pass line. It replaces estimates with measurements before any training run: what fits on the card, how fast each shape trains, and how a step's time divides between the model and the optimizer (FR-BEN-06 to 11).
+
+The benchmark of FR-BEN-01 to 05 was gate G0 until 5 December 2026. It stays as a tool: it tells how many tokens one compute unit buys with one config on one GPU type.
 
 | ID | Requirement | Priority | Verified by |
 | --- | --- | --- | --- |
@@ -151,7 +153,13 @@ The benchmark is gate G0. It tells each member how many tokens one compute unit 
 | FR-BEN-02 | The benchmark shall take the account's compute-unit burn rate as an input and report tokens per compute unit. | Must | Test |
 | FR-BEN-03 | The benchmark shall run unchanged on a T4, an L4 and an A100, using fp16 where bf16 is not supported. | Must | Demo |
 | FR-BEN-04 | Each run shall append one record to a shared benchmark log: account label, GPU type, date, tokens per second, peak memory, burn rate, tokens per compute unit and code commit, with every batch size tried and whether the model was compiled. The command writes the record's line; the member commits it to the log in the repository. | Must | Inspection |
-| FR-BEN-05 | A member's full benchmark shall fit in about one hour of GPU time. | Should | Demo |
+| FR-BEN-05 | A full benchmark of one GPU type shall fit in about one hour of GPU time. | Should | Demo |
+| FR-BEN-06 | The probe shall begin with a first contact, on the card and in the precision of the gate runs. It shall record what the runtime is: the GPU's name, type and memory, the PyTorch, CUDA and Python versions, and whether bf16 is native. It shall train the G1-shaped model on one fixed batch for about 50 optimizer steps, with the optimizers of a run, and report whether the loss is finite and falls. It shall save a checkpoint through the checkpoint code, load it in a new process, and report whether the loss on the same batch is identical, with the checkpoint's size and save time. | Must | Test, Demo |
+| FR-BEN-07 | The probe shall measure a grid of model shapes on random tokens, with no dataset. On the L4: depths 12, 16, 20, 22 and 24 at contexts 1,024 and 2,048, at the flagship's vocabulary, and the G1 and G2 shapes at theirs. On the A100: depths 12 and 24 at both contexts. For each shape it shall try micro-batches of 1, 2, 4, 8, 16 and 32 sequences at the effective batch size of the gate configs, and stop at the first that does not fit. Gate shapes run first. | Must | Test, Demo |
+| FR-BEN-08 | Each configuration of the probe shall run in a process of its own and drive the one trainer, with the model and the optimizers of the gate configs unchanged. After warm-up steps that allocate the optimizer state, it shall time whole optimizer steps and record: peak allocated and peak reserved GPU memory, with the estimate of FR-MOD-09 beside them; tokens per second; and the time of the forward and backward passes and of the optimizer step, with the GPU synchronised around each. Running out of GPU memory is a result, "does not fit". Any other failure is an error and is never recorded as "does not fit". | Must | Test |
+| FR-BEN-09 | The probe shall add one line to a results file in the checkpoint store after every configuration: the account label, GPU type and name, PyTorch version, code commit, date, burn rate, precision, and whether the line is a measurement. A line shall be kept on local disk first, so a store that fails loses none. Running the same command again shall skip every configuration recorded for that GPU type and try again those that ended in an error. A line from a CPU, or from a smoke run, is no measurement and shall never cause a skip. | Must | Test |
+| FR-BEN-10 | The probe shall take the burn rate as an input. It shall stop before its time target (60 minutes on the L4, 20 on the A100 (proposed)) and before the compute units spent by the probe as a whole would pass a limit (8 (proposed)), and say which configurations it did not reach. On a card without native bf16 it shall run nothing but a smoke run, which tries the software and measures nothing. | Must | Test |
+| FR-BEN-11 | After the grid, the probe shall measure `torch.compile` on the shapes nearest G1, G2 and the flagship, each beside its plain cell: the time of the first steps and the speed. It shall record the size and the save time of a depth-24 checkpoint written to local disk. | Should | Demo |
 
 ### Tokenizer and data (FR-DAT)
 
@@ -253,7 +261,7 @@ An ablation answers one question at GPT-2 Small size before the answer is paid f
 | FR-ABL-03 | The runner shall produce a comparison table with the mean and the spread across seeds for each variant. | Must | Test |
 | FR-ABL-04 | Each of the four planned ablations shall be expressible as configs alone, with no code change. | Must | Inspection |
 | FR-ABL-05 | The runner shall enforce dependency order: an ablation starts only after the ones it depends on have a recorded decision. | Should | Test |
-| FR-ABL-06 | A variant run on a GPU type other than the L4 shall have its budget converted with the G0 benchmark, and its record shall say so. | Should | Analysis |
+| FR-ABL-06 | A variant run on a GPU type other than the L4 shall have its budget converted with the tokens per compute unit that G0 measured on both cards, and its record shall say so. | Should | Analysis |
 | FR-ABL-07 | Ablation results shall be kept in the results registry whether or not the variant is adopted. | Must | Inspection |
 
 ## Fine-tuning and behaviour set
@@ -344,6 +352,7 @@ The field lists, the layout and the command names in this section are proposals 
 | Baton | Run, state (free, held, complete), epoch, the run's config hash, seed and number of steps, and the holder's open segment: account label, session, claim time, heartbeat time, last checkpoint step, GPU type, burn rate and overrides. Also the segments still waiting for their run-log line | Relay layer | Checkpoint store |
 | Run log | One line per segment, identified by its epoch and session: account label, GPU type, precision, start and end step, tokens, tokens per second, burn rate, seconds, compute units, start and end time, stop reason (completed, step budget, time budget, stop requested, non-finite loss, session lost, publish failed, refused, error), takeover and fallback flags, gate, config hash, seed, code commit, PyTorch version and overrides | Relay layer | Checkpoint store, copied to the repository at each gate |
 | Benchmark log | One line per benchmark run, with the fields of FR-BEN-04 | Benchmark | Repository |
+| Probe results | One line per configuration and one per session, with the fields of FR-BEN-09 and what was measured | Probe | Checkpoint store |
 | Pass line | Gate, metric, threshold, direction of comparison, and the grading method where one applies | Team | Repository |
 | Result record | The fields of FR-EVL-06 | Evaluation | Repository |
 | Behaviour item | Conversation, category, origin (seed or generated), generator and version, the seed it came from, review status, reviewer label | Behaviour-set builder | Repository |
@@ -394,7 +403,8 @@ A version is an opaque token that a caller may only compare and hand back. A bac
 
 | Command | What it does | Requirements |
 | --- | --- | --- |
-| bench | Runs the G0 benchmark and appends to the benchmark log | FR-BEN |
+| probe | Runs gate G0, the shape probe, and keeps its results file in the checkpoint store | FR-BEN-06 to 11 |
+| bench | Runs the benchmark and writes a benchmark-log record | FR-BEN-01 to 05 |
 | tokenizer | Trains or loads a tokenizer and prints its hash | FR-DAT-01 to 04 |
 | data | Downloads, verifies and tokenises shards | FR-DAT-05 to 09 |
 | train | Runs one segment of a run: claim, resume, train, save, release. Needs the account label, the burn rate and the session time. Can take a baton over | FR-TRN, FR-RLY |
@@ -472,7 +482,7 @@ None of these has been measured. Each names what changes if it turns out wrong.
 
 | Gate | Measure | Pass line | Evidence required |
 | --- | --- | --- | --- |
-| G0 | Tokens per compute unit on T4, L4 and A100 | None: it is a measurement | A benchmark-log entry per member and GPU type |
+| G0 | A first contact, and the memory and speed of a grid of model shapes on the L4 and the A100 | None: it is a measurement | The probe's results file, and the G0 report made from it |
 | G1 | Validation loss on FineWeb, GPT-2 Small line (124M) | ≤ 3.28 | Result record, run log, relay acceptance record |
 | G2 | Validation loss on FineWeb, GPT-2 Medium line (350M) | ≤ 2.92 | Result record, run log, the four ablation decisions |
 | G3 | CORE, all tasks, no caps | > 0.2565, the GPT-2 XL line | Result record, run log, CORE parity record, memory check |
@@ -487,7 +497,7 @@ A gate is accepted when its evidence is in the repository and its result record 
 | Dense architecture on the public speedrun backbone | FR-MOD-01 to 03 |
 | No FP8, Flash Attention 3 or custom kernels | FR-MOD-04, NFR-03 |
 | Muon and AdamW; bf16 compute on fp32 weights | FR-TRN-01, FR-MOD-07 |
-| G0 benchmark on T4, L4 and A100 | FR-BEN-01 to 05 |
+| G0 shape probe on the L4 and the A100 | FR-BEN-06 to 11 |
 | G1 and G2 on FineWeb with the GPT-2 tokenizer | FR-DAT-01, FR-EVL-01 |
 | Tokenizer reserves conversation and tool tokens before pretraining | FR-DAT-03, FR-FTN-03 |
 | Relay training across sessions | FR-RLY-01 to 15, NFR-02, NFR-05, NFR-12 |
@@ -516,7 +526,7 @@ Requirements that do not appear in this table have no roadmap source. They are e
 | R-3 | The checkpoint store is too slow, too small, or has no conditional write. | Time lost in every segment, or two accounts training the same run. | One storage interface (FR-RLY-13); the backend is judged on those three points (OI-2); read-back confirmation of a claim (FR-RLY-06). |
 | R-4 | New code reintroduces bugs the public recipes have already fixed. | L4-hours spent on wrong results. | G1 doubles as a correctness check against a public line; CPU tests on every change (NFR-14). |
 | R-5 | The CORE port differs from the original. | The G3 result is not comparable. | Parity check before G3 (FR-EVL-03). |
-| R-6 | Colab changes its GPUs, limits or unit prices. | Estimates and budgets shift. | The benchmark can be rerun at any time (FR-BEN); accounting comes from the run log (NFR-15). |
+| R-6 | Colab changes its GPUs, limits or unit prices. | Estimates and budgets shift. | The probe and the benchmark can be rerun at any time (FR-BEN); accounting comes from the run log (NFR-15). |
 | R-7 | Generated behaviour data is poor, or the generator's licence forbids training on it. | G4 is delayed. | Licence check first (FR-FTN-07), review sampling (FR-FTN-06), provenance on every item (FR-FTN-05). |
 | R-8 | The behaviour set costs chat quality or causes over-refusal. | G4 fails. | Harmless look-alike prompts (FR-FTN-09), the chat-evaluation tolerance (FR-FTN-12), the hold rule (FR-FTN-13). |
 | R-9 | The paying account loses access in the middle of a run. | The run stalls until compute is bought on another account. | The run lives in the checkpoint store, not in the account: another member takes the stale baton over by command (FR-RLY-08) and resumes. |
