@@ -285,8 +285,17 @@ did not measure. It waits for the owner's review.
 **A brief for an expert** was written the same day, at the owner's
 request, and the owner has it to send:
 `docs/implementations/2026-12-05-g0-findings-brief.md`. It gives the
-findings so far and thirteen questions, the A100 first. Nothing is acted
-on until the owner comes back with the expert's answer.
+findings so far and thirteen questions, the A100 first.
+
+**The expert answered the same day.** The answer, and what an AI session
+could check of it, are in
+`docs/implementations/2026-12-05-expert-answer-after-g0.md`. In short: the
+A100 shortage is Colab-wide, so stop depending on it and drop the
+mixed-GPU relay as a requirement; one sequence per pass at context 2,048
+is sound; use `torch.compile` after a check; move checkpoints to the
+background and lighten validation; probe the "G4 GPU". The record adds
+four cautions of the engineer's. None of it is a decision until the owner
+makes it, and each decision is entered in the table above.
 
 - Purchase step (a) answered its question: with 100 units and no
   subscription the L4 connects. Colab shows its usage rate as about 2.73
