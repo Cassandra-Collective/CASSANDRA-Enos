@@ -319,6 +319,18 @@ def test_the_memory_check_agrees_with_what_was_measured_on_colab(
             check_memory(estimate, card(total_bytes))
 
 
+def test_the_enos_config_is_the_shape_that_was_measured_to_fit_an_l4() -> None:
+    """Context 2,048 at one sequence per forward pass (NFR-04, CFG-1).
+
+    The owner's decision of 5 December 2026, from the probe's result on an
+    L4. The config before it, 1,024 at micro-batch 4, ran out of memory.
+    """
+    enos = Config.named("enos")
+    assert (enos.model.context_length, enos.train.micro_batch) == (2048, 1)
+    assert enos.train.accumulation_steps == 32
+    assert check_memory(estimate_training_memory(enos, "bf16"), card(L4_BYTES)) is False
+
+
 def test_the_estimate_alone_would_have_passed_what_ran_out_of_memory() -> None:
     """Why the factor exists: these four are inside the card by the estimate."""
     for context, micro_batch, total_bytes in (
