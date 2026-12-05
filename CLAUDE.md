@@ -282,6 +282,12 @@ L4 alone,** by the owner's choice of 5 December 2026:
 its label, the options on the four open choices, and the list of what G0
 did not measure. It waits for the owner's review.
 
+**A brief for an expert** was written the same day, at the owner's
+request, and the owner has it to send:
+`docs/implementations/2026-12-05-g0-findings-brief.md`. It gives the
+findings so far and thirteen questions, the A100 first. Nothing is acted
+on until the owner comes back with the expert's answer.
+
 - Purchase step (a) answered its question: with 100 units and no
   subscription the L4 connects. Colab shows its usage rate as about 2.73
   units an hour, not the 1.7 to 1.94 of the third-party figures. The
