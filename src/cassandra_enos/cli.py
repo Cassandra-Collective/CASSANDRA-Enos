@@ -568,6 +568,8 @@ def _relay_accept(args: argparse.Namespace) -> int:
         relay_run=args.relay,
         mixed_run=args.mixed,
         repeat_run=args.repeat,
+        compiled_run=args.compiled,
+        compiled_relay_run=args.compiled_relay,
         now=clock.now(),
         not_tested=tuple(args.not_tested or ()),
     )
@@ -575,7 +577,14 @@ def _relay_accept(args: argparse.Namespace) -> int:
     if not record.on_gpus:
         notes.append("Trained on a CPU: this says nothing about a GPU, bf16 or fp16")
     if record.mixed is None:
-        notes.append("No relay with segments on different GPU types was run (FR-RLY-17)")
+        notes.append(
+            "No relay with segments on different GPU types was run. It is not required (FR-RLY-17)"
+        )
+    if record.compiled is None or record.compiled_relay is None:
+        notes.append(
+            "The compiled run and the compiled relay were not both run: gate runs may not "
+            "use torch.compile on this record"
+        )
     record = type(record)(**{**record.__dict__, "not_tested": tuple(notes)})
 
     out_dir = Path(args.out_dir)
@@ -596,7 +605,15 @@ def _relay_accept(args: argparse.Namespace) -> int:
             f"{verdict(record.mixed_within)} ({', '.join(record.mixed.gpu_types)})"
         )
     else:
-        print("mixed      not run")
+        print("mixed      not run (not required)")
+    for label, difference, within in (
+        ("compiled  ", record.compiled_difference, record.compiled_within),
+        ("comp relay", record.compiled_relay_difference, record.compiled_relay_within),
+    ):
+        if difference is None:
+            print(f"{label} not run")
+        else:
+            print(f"{label} differs by {difference:.6f}: {verdict(within)}")
     if record.repeat_difference is not None:
         print(f"repeat     differs by {record.repeat_difference:.6f} (reported, not judged)")
     if record.repeat_exceeds_tolerance:
@@ -609,12 +626,23 @@ def _relay_accept(args: argparse.Namespace) -> int:
     print(f"wrote      {path}")
     if record.satisfies_gate_guard:
         print(f"This record lets gate runs start once it is committed under {ACCEPTANCE_DIR}/.")
+        if record.satisfies_compiled_guard:
+            print("It lets them train with torch.compile too.")
+        else:
+            print("It does NOT let them train with torch.compile:")
+            if record.compiled is None or record.compiled_relay is None:
+                print("  the compiled run and the compiled relay were not both run")
+            if record.compiled_within is False or record.compiled_relay_within is False:
+                print("  a compiled run is OUTSIDE the tolerance")
     else:
         print("This record does NOT let a gate run start (FR-RLY-18):")
         for note in notes:
             print(f"  {note}")
         if not record.relay_within or record.mixed_within is False:
             print("  a relay is outside the tolerance")
+    # The exit code is the plain verdict's arithmetic. A compiled run outside
+    # the tolerance is printed above and does not fail the command: plain
+    # gate runs do not depend on it.
     return 0 if record.relay_within and record.mixed_within is not False else 1
 
 
@@ -917,7 +945,17 @@ def build_parser() -> argparse.ArgumentParser:
         "--seeds", required=True, nargs="+", metavar="RUN", help="the five uninterrupted runs"
     )
     accept_command.add_argument("--relay", required=True, metavar="RUN", help="the relayed run")
-    accept_command.add_argument("--mixed", metavar="RUN", help="the relay on mixed GPU types")
+    accept_command.add_argument(
+        "--mixed", metavar="RUN", help="a relay on mixed GPU types (not required)"
+    )
+    accept_command.add_argument(
+        "--compiled", metavar="RUN", help="the relay's seed, uninterrupted, with torch.compile"
+    )
+    accept_command.add_argument(
+        "--compiled-relay",
+        metavar="RUN",
+        help="a four-segment relay with torch.compile in every segment",
+    )
     accept_command.add_argument("--repeat", metavar="RUN", help="the relay's seed, run again")
     accept_command.add_argument("--not-tested", action="append", metavar="TEXT")
     accept_command.add_argument("--out-dir", default=ACCEPTANCE_DIR)

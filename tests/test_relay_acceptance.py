@@ -185,12 +185,14 @@ def test_the_validation_loss_compared_is_the_one_training_itself_measured(
 
 
 def test_a_record_made_on_a_cpu_lets_no_gate_run_start(acceptance: Acceptance) -> None:
-    """FR-RLY-18: the real test is on Colab, and includes a mixed-GPU relay."""
+    """FR-RLY-18: the real test is on Colab, on GPUs."""
     record = acceptance.record
     assert record.relay_within
     assert not record.on_gpus
     assert record.mixed is None
+    assert (record.compiled, record.compiled_relay) == (None, None)
     assert not record.satisfies_gate_guard
+    assert not record.satisfies_compiled_guard
     assert AcceptanceRecord.from_json(record.to_json()) == record
 
 

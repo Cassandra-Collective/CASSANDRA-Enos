@@ -434,10 +434,21 @@ def run_turn(
         total_steps=config.train.total_steps,
     )
     info = read_run_info(storage, run)
-    if read_baton(storage, run) is None:
-        # The run's first segment is where a gate run starts (FR-RLY-18).
-        require_acceptance_for_gate(config, setup.code, root=repository, code_differs=differs)
-    elif info is not None and run_gate(info) != config.meta.gate:
+    first_segment = read_baton(storage, run) is None
+    if first_segment or request.compile_model:
+        # The run's first segment is where a gate run starts, and it needs the
+        # acceptance record. So does every later segment that is to train with
+        # torch.compile: a run may mix compiled and plain segments, so the
+        # first segment's check says nothing about this one (FR-RLY-18). Both
+        # come before the claim, so a refusal changes nothing in the store.
+        require_acceptance_for_gate(
+            config,
+            setup.code,
+            root=repository,
+            code_differs=differs,
+            compiled=request.compile_model,
+        )
+    if not first_segment and info is not None and run_gate(info) != config.meta.gate:
         # The gate is not in the config hash. Without this, a run could start
         # with no gate, pass no guard, and be given a gate afterwards.
         raise ResumeRefusedError(
