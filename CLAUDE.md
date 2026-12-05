@@ -91,11 +91,11 @@ The job is to make them runnable and to say exactly how to run them.
 | Config hash (FR-MOD-08) | Covers model, tokenizer hash, dataset manifest hash, effective batch size, optimizer, schedules, total steps, precision mode and validation tokens. Not the seed, the accumulation split, intervals or descriptions. Declare every new field with `hashed(...)` or `unhashed(...)` |
 | GPT-2 vocabulary | OpenAI's two files are vendored under `src/cassandra_enos/tokenizer/assets/gpt2` with their notice |
 | FineWeb source and G1, G2 pass lines | Decided and registered when G1 is prepared. Until then `g1` and `g2` are provisional |
-| Enos config | Provisional placeholders (depth 24, 32,768 tokens). It cannot train |
-| Memory check (FR-MOD-09) | Refuses by default; an explicit override is allowed and must be recorded |
+| Enos config | Provisional: depth 24 and 32,768 tokens are placeholders. Context 2,048 with micro-batch 1 since 5 December 2026, the shape the probe measured to fit an L4. It cannot train |
+| Memory check (FR-MOD-09) | Refuses by default when 1.15 times the estimate exceeds the card (`train.memory_factor`, not hashed, at least 1). An explicit override is allowed and must be recorded, and so is a factor other than the default |
 | Model class | Defined by shape (depth and width), not by parameter count. Depth 12 is 277.9M parameters in total, depth 16 is 458.6M |
 | The benchmark (`enos bench`) | Sweeps batch sizes per GPU and reports the fastest that fits; runs with and without `torch.compile`. A member commits the record's line to `registry/benchmark_log.jsonl`. It was gate G0 until 5 December 2026, when the shape probe became G0; the command and `bench` stay as tools |
-| `torch.compile` | Optional, off by default, not in the config hash. Snapshots always come from the plain model |
+| `torch.compile` | Optional, off by default, not in the config hash. Snapshots always come from the plain model. A run-log line says whether its segment was asked to compile. A gate segment may compile only under an acceptance record whose two compiled runs passed |
 | Pushing | The owner asked for each finished milestone to be pushed to `main` |
 | Checkpoint store (OI-2) | A private Hugging Face repository, built behind the storage interface after the local-folder backend passes the relay tests |
 | Implementation documents | One per reviewed piece of work, in `docs/implementations/`. No `memory/` folder: this file is the project's memory |
@@ -108,10 +108,10 @@ The job is to make them runnable and to say exactly how to run them.
 | When verification fails | If a result record cannot be read, retention deletes nothing (FR-RLY-04). If no retained checkpoint passes verification, training is refused and the run is never started again from nothing (FR-RLY-10). The owner accepted both sentences in the SRS on 2 December 2026 |
 | Commit check on resume (FR-RLY-09) | Passes when the commit is the same, or when nothing under `src/`, in `uv.lock`, or in the parts of `pyproject.toml` that decide what is installed and built differs between the checkpoint's commit and the local one. Otherwise refused unless explicitly overridden; the override is written to the run log with both commits |
 | PyTorch version during a run | A segment is refused when `torch.__version__` differs from the run's. An explicit override is written to the run log with both versions |
-| Gate-run guard (FR-RLY-18) | `enos train` enforces it with no override. For a config that names G1 to G4, the first segment needs an acceptance record in the repository, committed by a member after the real test on Colab, for this commit or an earlier one with no later change under `src/`, in `uv.lock`, or in the parts of `pyproject.toml` that decide what is installed and built. The CPU test in CI never counts |
+| Gate-run guard (FR-RLY-18) | `enos train` enforces it with no override. For a config that names G1 to G4, the first segment needs an acceptance record in the repository, committed by a member after the real test on Colab, for this commit or an earlier one with no later change under `src/`, in `uv.lock`, or in the parts of `pyproject.toml` that decide what is installed and built. The CPU test in CI never counts. Since 5 December 2026 it has two verdicts: a plain segment needs the relay within the range; every segment asked to train with `torch.compile` needs the compiled run and the compiled relay within it as well, and is asked before the claim |
 | Acceptance tolerance (NFR-01, NFR-02) | The test measures its own spread: five uninterrupted runs, seeds 0 to 4, and the tolerance is the highest final validation loss minus the lowest. The relay and the mixed-GPU relay use seed 0. Seed 0 is also run twice uninterrupted and that difference is reported |
 | Acceptance run | A new `accept` config: the depth-12 benchmark model on the synthetic corpus, with a step count set from measured numbers so one run takes about ten minutes on an L4; the `accept` step count row says how |
-| Mixed-GPU relay (FR-RLY-17) | L4 and A100, both bf16, so the config is the same as the uninterrupted run's. No relay with a T4: gate runs are not on T4s. Kept as written by the owner on 5 December 2026 |
+| Mixed-GPU relay (FR-RLY-17) | Optional since 5 December 2026: see "The mixed-GPU relay is dropped" below. If one is run it needs two card types of one precision, and no T4 |
 | L4-hours (FR-EVL-06, NFR-15) | Wall-clock hours on L4 cards only. Hours on every type are reported by type, and compute units are the total across types. No conversion |
 | `eval` in milestone 4 | Validation loss only, through a read-only view of the store that can write nothing but result records |
 | Checkpoint folders | Named `step-<n>-e<epoch>`, so a session that was taken over can never write into the new holder's folder |
@@ -129,7 +129,7 @@ The job is to make them runnable and to say exactly how to run them.
 | `enos relay takeover` and `release` | Both take the baton over and free it at once, without training. `release` is for the caller's own baton; `takeover` also for another member's once stale. `enos train --takeover` takes over and trains |
 | After a non-finite loss (FR-TRN-08) | The next turn is refused until the run has a newer checkpoint, unless `--resume-after-non-finite` is given, which is recorded |
 | An error while training | The baton is released with the reason `error`, and the error is raised again |
-| Acceptance record (FR-RLY-16 to 18) | `enos relay accept` writes it under `registry/relay_acceptance/` for a member to commit. The gate-run guard needs both relays within the range, every run on a GPU, and no change under `src/`, in `uv.lock`, or in the parts of `pyproject.toml` that decide what is installed and built since |
+| Acceptance record (FR-RLY-16 to 18) | `enos relay accept` writes it under `registry/relay_acceptance/` for a member to commit. The gate-run guard needs the relay within the range, a mixed relay within it if one was run, every run on a GPU, and no change under `src/`, in `uv.lock`, or in the parts of `pyproject.toml` that decide what is installed and built since. The record's schema is 2: it also holds a compiled run and a compiled relay, each against the plain seed 0. The runs that set and use the tolerance must be plain and the compiled runs compiled in every segment, or the comparison is refused |
 | A run's gate | Recorded by its first segment. A later segment that names another gate is refused, and a gate's pass line judges only a run started for that gate, so `--set meta.gate=` cannot sidestep the gate-run guard. The owner accepted this in FR-RLY-18, and the progress-based guard in FR-TRN-08, on 2 December 2026 |
 | Burn rate on a GPU | Must be greater than zero. Zero is for a CPU only |
 | Which records protect a checkpoint (FR-RLY-04) | Only a result record that carries a pass line |
@@ -138,7 +138,7 @@ The job is to make them runnable and to say exactly how to run them.
 | What counts as a code change | Anything under `src/`, anything in `uv.lock`, and the parts of `pyproject.toml` that decide what is installed and built: dependencies, dependency groups, uv settings, build system. Linter, type-checker and test settings in that file do not count. `provenance.result_code_differs` is the one definition, used by the resume check, the gate-run guard and evaluation |
 | PyTorch build tag | Only the release counts (2.10.0). The build tag (`+cu126`) does not; the full string is still written in every run-log line |
 | Evaluating code (FR-EVL-06) | A result record names the commit that evaluated. Evaluation is refused when the code that affects results differs from the training commit, unless overridden, and the record then says so |
-| Notebooks | `relay_turn.ipynb` for a turn and nothing else; `relay_acceptance.ipynb` for a member's part of the acceptance test |
+| Notebooks | `relay_turn.ipynb` for a turn and nothing else; `relay_acceptance.ipynb` for a part of the acceptance test. The first cell of each, and of `g0_probe.ipynb`, has `EXPECT_GPU` and stops the notebook before the install when Colab connected another card |
 | Checkpoint repository | `cassandra-collective/enos-checkpoints`, a private model repository on Hugging Face. The organisation is on the free plan: 100 GB of private storage by the Hub's documentation |
 | Token (NFR-07) | The Colab secret and the environment variable are both named `HF_TOKEN`. The client library reads it. The project's code never handles a token, and a notebook copies the secret to the environment without printing it |
 | `huggingface_hub` | A normal dependency, 2.5.0 in the lock file. No test uses the network: `tests/conftest.py` forces the library offline |
@@ -160,7 +160,7 @@ The job is to make them runnable and to say exactly how to run them.
 | Effective batch size | 32 sequences stays the baseline. The second ablation compares token batches, with the learning rate rescaled as the public records do, and its registered rule picks the batch |
 | G3 pass rule | CORE above 0.2565 on one seed, labelled single-seed, with the published seed spread stated beside the result. No margin |
 | Kaggle | Its free GPU quota is not used now. To be raised again only if the unit budget runs short |
-| Mixed-GPU relay stays (FR-RLY-17) | One relay across an L4 and an A100, both bf16, as the SRS and the gate-run guard have it. The owner's earlier answer of 5 December, not required on one GPU type, is withdrawn |
+| Mixed-GPU relay stays (FR-RLY-17) | Withdrawn later on 5 December 2026: see "The mixed-GPU relay is dropped" below |
 | SRS wording from the store check | The owner accepted the sentence added to OI-2 on 5 December 2026: the check ran on the real repository twice, with the two upload speeds, and capacity against the quota after a squash is still to be measured |
 | Trusting the Hub's conditional write | Not until `check-store` has passed on the real repository. `relay.hub_conditional_write_atomic` is false, so every claim also reads back after 15 seconds. The check passed on 5 December 2026, and the owner decided the same day to keep the setting false, to be looked at again after the acceptance test on the real store |
 | A trial run on a free T4 | A trial of the software only: the account is free and shows no usage rate, so the burn rate is a placeholder and no record's line is committed. Decided by the owner on 5 December 2026 for a T4 trial of G0; it now applies to the probe's smoke run, which replaced that trial as the first run on a GPU. It waits for the Python 3.12 environment on Colab |
@@ -183,14 +183,16 @@ The job is to make them runnable and to say exactly how to run them.
 | The smoke run's last cell | One cell that cannot fit on any card (depth 24, context 2,048, micro-batch 32), so the out-of-memory path meets a real GPU before a unit is spent. Kept by the owner on 5 December 2026 |
 | What "does not fit" means | Only PyTorch's own out-of-memory error. Any other failure of a configuration is an error, is tried again by a rerun, and is never recorded as "does not fit". The engineer's, within the rules; see the probe's implementation document for the other defaults of that kind |
 | The reload check of Part A | Its status follows the loss on the same batch, forward only, bit for bit. The losses of two steps trained after the load are reported and do not decide it: a trained step on a GPU is not known to repeat bit for bit |
-| The mixed-GPU relay is dropped (FR-RLY-17) | Decided by the owner on 5 December 2026, after the expert's answer and because Colab gave no A100. The acceptance test is a relay across sessions on one card type, and the gate-run guard stops requiring a second card. If a run ever moves to another card, that relay is tested then, as its own short check. This withdraws the rows "Mixed-GPU relay stays" and "Mixed-GPU relay (FR-RLY-17)" above. **Not built yet:** until the SRS and the guard change in one commit, the code still requires the mixed relay |
+| The mixed-GPU relay is dropped (FR-RLY-17) | Decided by the owner on 5 December 2026, after the expert's answer and because Colab gave no A100. The acceptance test is a relay across sessions on one card type, and the gate-run guard stops requiring a second card. If a run ever moves to another card, that relay is tested then, as its own short check. This withdraws the rows "Mixed-GPU relay stays" and "Mixed-GPU relay (FR-RLY-17)" above. **Built** on the branch `unblock-relay-test`: `--mixed` stays as an optional part, and a mixed relay that was run and is outside the range still fails the record, as the owner chose from three options |
 | The G4 for G0 | One clean try for an A100, given up after a minute, then the reduced probe on the "G4 GPU". The card's memory and usage rate are read and shown to the owner before anything runs, and nothing runs on a card that is not the one chosen. G0's limit of 8 units stands. Decided by the owner on 5 December 2026, from three options |
-| Enos config (CFG-1) | Context 2,048 with micro-batch 1, as measured on the L4. It stays provisional and cannot train. NFR-04's wording follows in the same commit. Decided by the owner on 5 December 2026, from three options. **Not applied yet** |
+| Enos config (CFG-1) | Context 2,048 with micro-batch 1, as measured on the L4. It stays provisional and cannot train. NFR-04's wording follows in the same commit. Decided by the owner on 5 December 2026, from three options. **Applied** on the branch `unblock-relay-test` |
 | Memory check (FR-MOD-09), the margin | Refuse when 1.06 times the estimate plus 1 GiB exceeds the card. Both numbers are settings with these defaults; the explicit override stays. On the L4's 49 plain cells the rule refuses all 12 that failed and none of the 37 that fitted. Decided by the owner on 5 December 2026, from three options. **Not built, and replaced the same day by the next row:** on the G4, measured later, the rule would not have refused two depth-24 cells that ran out of memory |
-| Memory check (FR-MOD-09), the rule that stands | Refuse when 1.15 times the estimate exceeds the card. The factor is a setting with that default, and the explicit override stays. On the 72 plain cells measured on the L4 and the G4 any factor from 1.08 to 1.17 refuses all 14 that ran out of memory and none of the 58 that fitted; 1.15 is the cautious end, since validation beside training is unmeasured. A flat added GiB is what failed on the large card. Decided by the owner on 5 December 2026, from three options. **Not built yet** |
+| Memory check (FR-MOD-09), the rule that stands | Refuse when 1.15 times the estimate exceeds the card. The factor is a setting with that default, and the explicit override stays. On the 72 plain cells measured on the L4 and the G4 any factor from 1.08 to 1.17 refuses all 14 that ran out of memory and none of the 58 that fitted; 1.15 is the cautious end, since validation beside training is unmeasured. A flat added GiB is what failed on the large card. Decided by the owner on 5 December 2026, from three options. **Built** on the branch `unblock-relay-test`, as `train.memory_factor` |
 | The card for G3 | Chosen after G1 and G2, together with G3's budget. G1 and G2 run on the L4. Each session tries a G4 once and notes whether it connects, so the choice is made with its availability known. Decided by the owner on 5 December 2026, from three options |
 | The next piece of work | "Unblock the relay test", one reviewed piece on a branch with a pull request: the mixed relay leaves FR-RLY-17, FR-RLY-18 and the gate-run guard; the memory rule above; the Enos config at 2,048 with micro-batch 1 and NFR-04's wording; a check in the notebooks that stops when the connected card is not the one chosen; and the compiled runs of the next row. Then the relay test on L4s on Colab, then G1's preparation. Background checkpoints and lighter validation come after G1. Decided by the owner on 5 December 2026, from three options |
-| `torch.compile` for gate runs | Allowed once the relay acceptance test has shown it: the test gains one compiled run from seed 0 and one resumed compiled run, and both must fall within the range of the five uninterrupted seeds, the tolerance of 2 December 2026, with the same-seed difference reported beside it. The expert's test, compiled between two plain runs, was not taken: a run that is exactly as good passes it one time in three. Decided by the owner on 5 December 2026, from three options. **Not built yet** |
+| `torch.compile` for gate runs | Allowed once the relay acceptance test has shown it: the test gains one compiled run from seed 0 and one resumed compiled run, and both must fall within the range of the five uninterrupted seeds, the tolerance of 2 December 2026, with the same-seed difference reported beside it. The expert's test, compiled between two plain runs, was not taken: a run that is exactly as good passes it one time in three. Decided by the owner on 5 December 2026, from three options. **Built** on the branch `unblock-relay-test`: enforced at every compiled gate segment, with no override, as the owner chose from three options |
+| SRS wording of the piece "unblock the relay test" | The owner accepted FR-MOD-09, NFR-04 and FR-RLY-16 to 18 as drafted, on 5 December 2026. FR-RLY-17 keeps its ID and is now optional, a "should" |
+| The card check | In the first cell of each notebook, before the install, with `nvidia-smi`. Not in the commands. Decided by the owner on 5 December 2026, from three options |
 
 ## Where the work stands
 
@@ -457,6 +459,17 @@ on a free T4, **done**; purchase step (a), **done**, and the check
 that the L4 and the A100 are selectable; G0 on the L4, then the reduced
 grid on the A100; the G0 report; the relay acceptance test and G1.
 
+**The piece "unblock the relay test" is built**, on the branch
+`unblock-relay-test`, and waits for the owner's review; see
+`docs/implementations/2026-12-05-unblock-the-relay-test.md`. It is the
+owner's decisions of 5 December 2026 after the expert's answer: the
+memory check's factor of 1.15, the Enos config at context 2,048, the
+mixed-GPU relay dropped as a condition, compiled runs judged by the
+acceptance test and guarded at every compiled gate segment, and a card
+check in the notebooks. It ran on a CPU only. Next, on Colab, by the
+owner: the rehearsal and then the relay acceptance test, on L4s, by
+`docs/RELAY_ACCEPTANCE.md`; then G1's preparation.
+
 **After the results file comes back**, three things are owed, and none can
 be written before: the G0 report (measured memory against the estimate at
 every point, the largest micro-batch for each depth, context and card,
@@ -470,14 +483,14 @@ card, the PyTorch version and the date.
 
 Still to ask the owner, when it starts to block:
 
-- After the G4 session of 5 December 2026: the memory check's rule, which
-  the G4's cells contradict; the card for G3, now between the L4 and the
-  G4; the order of the next work (the relay test without the mixed relay,
-  the compiled-against-plain check, G1); how a compiled run is judged
-  equal to a plain one; and when background checkpoints and lighter
-  validation are built. Of the list below, the A100 questions are
-  answered: the mixed-GPU relay is dropped, and G0 closes without an
-  A100.
+- After the piece "unblock the relay test": the card for G3, after G1 and
+  G2, from `registry/card_availability.md` and G3's budget; when
+  background checkpoints and lighter validation are built (after G1, by
+  the owner's answer); the budget and the purchase order at 2.73 units an
+  hour; and G1's preparation: the FineWeb source, its validation split
+  and the pass line's registration. The questions of the two lists below
+  about the A100, the mixed relay, the memory check, the Enos config and
+  `torch.compile` are answered in the table above.
 - From the G0 report of 5 December 2026, in the order they block:
   whether an A100 can be had at all, since the mixed-GPU relay of
   FR-RLY-17 stands before G1; whether to try the A100 again for G0 or to
@@ -529,6 +542,19 @@ Notes for whoever builds it:
 - A line of the probe's results file is written to local disk before the
   store is asked, and a session id holds random characters. Both came from
   failures: do not undo either.
+- A run-log line's `compiled` is what the session asked for, and it travels
+  in the baton's open segment so that a lost session's line has it. The
+  acceptance comparison trusts it: do not set it from a compile that
+  succeeded, and do not let a path start a segment without passing it on.
+- The acceptance guard is called twice in `run_turn`, both before the claim:
+  at a run's first segment, and at every segment asked to compile. A new
+  way to start a segment must keep both.
+- Notebook scripts with a backslash in them must be written with the Write
+  tool, not through a shell heredoc: on this Windows shell a heredoc turns
+  a doubled backslash-n into a real newline. It broke two edits on
+  5 December 2026. `relay_acceptance.ipynb` is laid out with an indent of
+  2 and no final newline, since Colab's own save; the other notebooks with
+  1 and a newline. Keep each as it is.
 - `run_turn` in `relay/turn.py` is the whole turn, and `enos train` only
   parses arguments for it. A notebook should call the command, not rebuild
   the steps.
@@ -589,7 +615,8 @@ docs/implementations/ one document per reviewed piece of work, and its template
 configs/              named configs: tiny (tests), bench (the benchmark), accept (the relay
                       acceptance test), g1, g2, enos (provisional)
 notebooks/            g0_probe, g0_benchmark, relay_turn, relay_acceptance; committed without outputs
-registry/             benchmark_log.jsonl, the shared benchmark log; relay_acceptance/,
+registry/             benchmark_log.jsonl, the shared benchmark log; card_availability.md,
+                      which cards Colab connected and when; relay_acceptance/,
                       the acceptance records the gate-run guard reads
 data/synthetic-english/  the small generated corpus that tests train on
 src/cassandra_enos/
