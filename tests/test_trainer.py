@@ -11,11 +11,19 @@ import torch
 
 from cassandra_enos.clock import FakeClock
 from cassandra_enos.config import Config
+from cassandra_enos.data import (
+    Cursor,
+    FixedBatchStream,
+    RandomTokenStream,
+    SequenceStream,
+    TokenStream,
+)
 from cassandra_enos.metrics import ListSink, format_record
+from cassandra_enos.run import prepare_synthetic
 from cassandra_enos.state import StateError
 from cassandra_enos.trainer import SegmentBudget, Snapshot, Trainer
 
-from .conftest import TickingClock, TrainerFactory
+from .conftest import CLEAN_CODE, SetupFactory, TickingClock, TrainerFactory
 
 
 @pytest.fixture(scope="module")
@@ -353,3 +361,150 @@ def test_a_compiled_model_trains_the_same_run_and_saves_the_same_state(
     resumed = make_trainer(quick, cache="c")
     resumed.restore(Snapshot.from_files(second.to_files()))
     assert resumed.step == 3
+
+
+# The two hooks for the shape probe: a token stream and a step timer (FR-BEN)
+
+
+class ListTimer:
+    def __init__(self) -> None:
+        self.steps: list[tuple[float, float]] = []
+
+    def record(self, *, forward_backward: float, optimizer: float) -> None:
+        self.steps.append((forward_backward, optimizer))
+
+
+def fixed_batch_trainer(make_setup: SetupFactory, config: Config, cache: str) -> Trainer:
+    """A trainer that reads the first batch of the dataset over and over."""
+    setup = make_setup(config, cache=cache)
+    context = config.model.context_length
+
+    def dataset(cursor: Cursor | None) -> TokenStream:
+        return SequenceStream(setup.store, context, cursor)
+
+    def fixed(cursor: Cursor | None) -> TokenStream:
+        return FixedBatchStream(dataset, config.train.batch_size, cursor)
+
+    return Trainer(setup, clock=FakeClock(), metrics=ListSink(), stream_factory=fixed)
+
+
+def test_one_fixed_batch_is_learned_far_below_the_loss_on_fresh_text(
+    make_setup: SetupFactory, tiny_config: Config
+) -> None:
+    config = tiny_config.with_overrides({"log.log_interval": 1, "eval.val_interval": 0})
+    trainer = fixed_batch_trainer(make_setup, config, "fixed")
+    trainer.train(SegmentBudget(max_steps=40))
+    losses = [record["loss"] for record in sink(trainer).of_kind("train")]
+    assert len(losses) == 40
+    assert all(math.isfinite(loss) for loss in losses)
+    assert losses[-1] < 0.5 * losses[0], "the same batch every step is memorised"
+    assert trainer.stream.cursor.offset == 40 * config.train.batch_size
+
+
+def test_an_injected_stream_survives_a_restore(
+    make_setup: SetupFactory, tiny_config: Config
+) -> None:
+    """A restored trainer must read the stream it was given, not the dataset."""
+    config = tiny_config.with_overrides({"eval.val_interval": 0})
+    straight = fixed_batch_trainer(make_setup, config, "straight")
+    straight.train(SegmentBudget(max_steps=9))
+
+    first = fixed_batch_trainer(make_setup, config, "first")
+    first.train(SegmentBudget(max_steps=5))
+    files = first.snapshot().to_files()
+    resumed = fixed_batch_trainer(make_setup, config, "resumed")
+    resumed.restore(Snapshot.from_files(files))
+    assert isinstance(resumed.stream, FixedBatchStream)
+    assert resumed.stream.cursor == first.stream.cursor
+    resumed.train(SegmentBudget(max_steps=4))
+
+    assert resumed.step == straight.step == 9
+    assert same_weights(straight, resumed)
+    assert resumed.last_train_loss == straight.last_train_loss
+
+
+def probe_like_config(tiny_config: Config) -> Config:
+    """A provisional config that names no tokenizer and no dataset that exists."""
+    return tiny_config.with_overrides(
+        {
+            "meta.status": "provisional",
+            "meta.provisional_reason": "random tokens, no dataset",
+            "tokenizer.name": "none",
+            "tokenizer.vocab_size": 300,
+            "tokenizer.vocab_hash": "",
+            "data.manifest": "",
+            "data.manifest_hash": "",
+            "eval.val_interval": 0,
+        }
+    )
+
+
+def random_token_trainer(config: Config, **kwargs: Any) -> Trainer:
+    setup = prepare_synthetic(config, seed=0, code=CLEAN_CODE)
+
+    def stream(cursor: Cursor | None) -> TokenStream:
+        return RandomTokenStream(300, config.model.context_length, seed=0, cursor=cursor)
+
+    return Trainer(
+        setup, clock=kwargs.pop("clock", FakeClock()), metrics=ListSink(), stream_factory=stream,
+        **kwargs,
+    )  # fmt: skip
+
+
+def test_a_setup_without_a_dataset_trains_on_random_tokens_and_resumes_exactly(
+    tiny_config: Config,
+) -> None:
+    config = probe_like_config(tiny_config)
+    straight = random_token_trainer(config)
+    assert straight.validation is None
+    report = straight.train(SegmentBudget(max_steps=6))
+    assert report.stop_reason == "step_budget"
+    assert report.last_train_loss is not None
+    assert math.isfinite(report.last_train_loss)
+    assert report.last_val_loss is None
+
+    first = random_token_trainer(config)
+    first.train(SegmentBudget(max_steps=2))
+    resumed = random_token_trainer(config)
+    resumed.restore(Snapshot.from_files(first.snapshot().to_files()))
+    resumed.train(SegmentBudget(max_steps=4))
+    assert same_weights(straight, resumed)
+
+
+def test_a_setup_without_a_dataset_needs_a_token_stream(tiny_config: Config) -> None:
+    setup = prepare_synthetic(probe_like_config(tiny_config), seed=0, code=CLEAN_CODE)
+    with pytest.raises(StateError, match="needs a token stream"):
+        Trainer(setup, clock=FakeClock(), metrics=ListSink())
+
+
+def test_a_step_timer_is_told_both_parts_of_every_step(tiny_config: Config) -> None:
+    timer = ListTimer()
+    # Every reading of this clock is a quarter of a second after the last.
+    trainer = random_token_trainer(
+        probe_like_config(tiny_config), clock=TickingClock(0.25), step_timer=timer
+    )
+    trainer.train(SegmentBudget(max_steps=5))
+    # Three readings a step: before the passes, after them, after the update.
+    assert timer.steps == [(0.25, 0.25)] * 5
+
+
+def test_a_step_that_hits_a_non_finite_loss_is_not_timed(tiny_config: Config) -> None:
+    timer = ListTimer()
+    trainer = random_token_trainer(probe_like_config(tiny_config), step_timer=timer)
+    trainer.train(SegmentBudget(max_steps=2))
+    with torch.no_grad():
+        next(trainer.model.parameters()).fill_(float("nan"))
+    report = trainer.train(SegmentBudget(max_steps=2))
+    assert report.stop_reason == "non_finite_loss"
+    assert len(timer.steps) == 2
+
+
+def test_a_timer_does_not_change_what_is_trained(tiny_config: Config) -> None:
+    config = probe_like_config(tiny_config)
+    plain, timed = (
+        random_token_trainer(config),
+        random_token_trainer(config, step_timer=ListTimer()),
+    )
+    plain.train(SegmentBudget(max_steps=4))
+    timed.train(SegmentBudget(max_steps=4))
+    assert same_weights(plain, timed)

@@ -6,7 +6,7 @@ from cassandra_enos.config import Config, ProvisionalConfigError
 from cassandra_enos.device import DeviceInfo, PrecisionMismatchError, cpu_device
 from cassandra_enos.model import MemoryEstimateError
 from cassandra_enos.provenance import CodeState, UncommittedChangesError
-from cassandra_enos.run import DatasetMismatchError
+from cassandra_enos.run import DatasetMismatchError, RunSetup, prepare_synthetic
 from cassandra_enos.tokenizer import TokenizerMismatchError
 
 from .conftest import REPO, SetupFactory, git
@@ -77,3 +77,35 @@ def test_uncommitted_code_is_refused_unless_overridden(make_setup: SetupFactory)
 def test_the_code_commit_is_read_from_this_checkout_by_default(make_setup: SetupFactory) -> None:
     setup = make_setup(code=None, allow_dirty=True)
     assert setup.code.commit == git(REPO, "rev-parse", "HEAD")
+
+
+# The setup of a shape-probe cell: a model shape and no dataset (FR-BEN)
+
+
+def test_a_probe_cell_is_set_up_from_a_config_no_run_could_start_from(
+    make_setup: SetupFactory,
+) -> None:
+    config = Config.named("enos")
+    with pytest.raises(ProvisionalConfigError):
+        make_setup(config)
+    l4 = DeviceInfo("cuda", "NVIDIA L4", "L4", 22 * 10**9, ("bf16", "fp16", "fp32"))
+    setup = prepare_synthetic(config, seed=0, device=l4, code=DIRTY, allow_dirty=True)
+    assert not isinstance(setup, RunSetup), "it holds no tokenizer and no dataset"
+    assert setup.precision == "bf16"
+    assert setup.parameters.total == 931_135_494
+    assert setup.dirty_override
+
+
+def test_a_probe_cell_keeps_the_run_s_checks_except_the_memory_refusal(
+    tiny_config: Config,
+) -> None:
+    clean = CodeState(commit="c" * 40, dirty=False)
+    # The estimate is what the probe tests, so it never refuses. It is recorded.
+    over = prepare_synthetic(tiny_config, seed=0, device=SMALL_GPU, code=clean)
+    assert over.memory_override
+    assert over.memory.total > 100_000
+    assert not prepare_synthetic(tiny_config, seed=0, code=clean).memory_override
+    with pytest.raises(UncommittedChangesError):
+        prepare_synthetic(tiny_config, seed=0, code=DIRTY)
+    with pytest.raises(PrecisionMismatchError):
+        prepare_synthetic(Config.named("enos"), seed=0, device=T4, code=clean)

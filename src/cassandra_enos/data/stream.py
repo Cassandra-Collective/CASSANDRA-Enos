@@ -12,9 +12,9 @@ function of the cursor, so a run resumed from a saved cursor reads exactly
 the tokens an uninterrupted run would, however batches were split.
 """
 
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Protocol
 
 import numpy as np
 import numpy.typing as npt
@@ -43,6 +43,25 @@ class Cursor:
         if not all(isinstance(value, int) and value >= 0 for value in values.values()):
             raise DataError(f"invalid data cursor: {dict(data)!r}")
         return cls(**values)
+
+
+class TokenStream(Protocol):
+    """What the trainer reads training tokens through.
+
+    A stream is a pure function of its cursor: one made from a saved cursor
+    serves exactly what the first would have served next.
+    """
+
+    @property
+    def cursor(self) -> Cursor: ...
+
+    def next_batch(self, n_sequences: int) -> Batch:
+        """The next ``n_sequences`` sequences as (inputs, targets), advancing the cursor."""
+        ...
+
+
+# Makes a stream at a cursor, or at the start when given None.
+StreamFactory = Callable[[Cursor | None], TokenStream]
 
 
 class SequenceStream:

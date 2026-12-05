@@ -14,7 +14,7 @@ import math
 import random
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Literal
+from typing import Literal, Protocol
 
 import numpy as np
 import torch
@@ -22,13 +22,19 @@ from torch import Tensor
 from torch.amp.grad_scaler import GradScaler
 
 from cassandra_enos.clock import Clock, SystemClock
-from cassandra_enos.data.stream import Cursor, SequenceStream, ValidationSet
+from cassandra_enos.data.stream import (
+    Cursor,
+    SequenceStream,
+    StreamFactory,
+    TokenStream,
+    ValidationSet,
+)
 from cassandra_enos.device import autocast, compute_dtype, needs_grad_scaler
 from cassandra_enos.eval.val_loss import ValidationResult, validation_loss
 from cassandra_enos.metrics import ConsoleSink, MetricsSink
 from cassandra_enos.model.gpt import GPT
 from cassandra_enos.optim.build import apply_schedule, build_optimizers
-from cassandra_enos.run import RunSetup
+from cassandra_enos.run import RunSetup, TrainerSetup
 from cassandra_enos.state import (
     JsonDict,
     StateError,
@@ -102,6 +108,18 @@ class Snapshot:
 CheckpointFn = Callable[["Trainer"], None]
 
 
+class StepTimer(Protocol):
+    """Receives how long each optimizer step took, split in two.
+
+    ``forward_backward`` covers every forward and backward pass of the step,
+    reading the tokens included. ``optimizer`` covers the Muon and AdamW
+    updates and clearing the gradients. On a GPU the device is synchronised
+    before each reading, so the work is finished when its time is read.
+    """
+
+    def record(self, *, forward_backward: float, optimizer: float) -> None: ...
+
+
 def _own(tensor: Tensor) -> Tensor:
     """A CPU copy that later training steps cannot change."""
     return tensor.detach().to("cpu", copy=True)
@@ -110,12 +128,22 @@ def _own(tensor: Tensor) -> Tensor:
 class Trainer:
     def __init__(
         self,
-        setup: RunSetup,
+        setup: TrainerSetup,
         *,
         clock: Clock | None = None,
         metrics: MetricsSink | None = None,
         compile_model: bool = False,
+        stream_factory: StreamFactory | None = None,
+        step_timer: StepTimer | None = None,
     ) -> None:
+        """``setup`` is a run's, from ``prepare_run``, for every run.
+
+        ``stream_factory`` and ``step_timer`` are for the shape probe and are
+        off by default. A stream factory replaces the dataset as the source
+        of training tokens; it is also used on restore, so a restored trainer
+        continues on the same stream. A step timer is told how long each step
+        took; without one the trainer never synchronises the device.
+        """
         self.setup = setup
         self.config = setup.config
         self.clock: Clock = clock or SystemClock()
@@ -144,12 +172,23 @@ class Trainer:
         )
 
         context = self.config.model.context_length
-        self.stream = SequenceStream(setup.store, context)
+        store = setup.store if isinstance(setup, RunSetup) else None
+        if stream_factory is None:
+            if store is None:
+                raise StateError("a setup without a dataset needs a token stream")
+            dataset = store
+
+            def stream_factory(cursor: Cursor | None) -> TokenStream:
+                return SequenceStream(dataset, context, cursor)
+
+        self._stream_factory: StreamFactory = stream_factory
+        self.stream: TokenStream = stream_factory(None)
         self.validation: ValidationSet | None = (
-            ValidationSet(setup.store, context, self.config.eval.val_tokens)
-            if setup.store.count("val")
+            ValidationSet(store, context, self.config.eval.val_tokens)
+            if store is not None and store.count("val")
             else None
         )
+        self.step_timer = step_timer
 
         self.step = 0
         self.tokens_trained = 0
@@ -214,9 +253,7 @@ class Trainer:
         if self.scaler is not None and state["grad_scaler"] is not None:
             self.scaler.load_state_dict(state["grad_scaler"])
 
-        self.stream = SequenceStream(
-            self.setup.store, self.config.model.context_length, Cursor.from_dict(state["cursor"])
-        )
+        self.stream = self._stream_factory(Cursor.from_dict(state["cursor"]))
         restore_rng(state["rng"])
         self.step = int(state["step"])
         self.tokens_trained = int(state["tokens_trained"])
@@ -228,6 +265,8 @@ class Trainer:
     def _train_step(self) -> tuple[float, float] | None:
         """One optimizer step. Returns (loss, lr multiplier), or None on a non-finite loss."""
         train = self.config.train
+        timer = self.step_timer
+        started = self._synchronised_time() if timer is not None else 0.0
         multiplier = apply_schedule(self.optimizers, self.step, self.config)
         accumulation = train.accumulation_steps
         loss_sum = torch.zeros((), device=self.device.torch_device)
@@ -245,6 +284,7 @@ class Trainer:
             scaled.backward()  # type: ignore[no-untyped-call]
             loss_sum += loss.detach().float()
         mean_loss = float(loss_sum.item()) / accumulation
+        passes_done = self._synchronised_time() if timer is not None else 0.0
 
         if not math.isfinite(mean_loss):
             # Stop before the weights are touched (FR-TRN-08).
@@ -259,11 +299,22 @@ class Trainer:
             self.optimizers.muon.step()
             self.optimizers.adam.step()
         self.optimizers.zero_grad()
+        if timer is not None:
+            timer.record(
+                forward_backward=passes_done - started,
+                optimizer=self._synchronised_time() - passes_done,
+            )
 
         self.step += 1
         self.tokens_trained += train.batch_size * self.config.model.context_length
         self.last_train_loss = mean_loss
         return mean_loss, multiplier
+
+    def _synchronised_time(self) -> float:
+        """The clock, read after the GPU has finished what it was given."""
+        if self.device.kind == "cuda":
+            torch.cuda.synchronize()
+        return self.clock.monotonic()
 
     def validate(self) -> ValidationResult:
         if self.validation is None:
