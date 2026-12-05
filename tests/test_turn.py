@@ -538,6 +538,16 @@ def test_uncommitted_code_needs_the_override_and_the_run_log_records_it(
     assert result.record.overrides == ("uncommitted_code",)
 
 
+def test_a_memory_factor_other_than_the_default_is_written_to_the_run_log(
+    storage: LocalFolderStorage, turn: Turn, quick: Config
+) -> None:
+    """A smaller margin lets through what the default refuses (FR-MOD-09)."""
+    assert turn(storage).record.overrides == ()
+    loose = quick.with_overrides({"train.memory_factor": 1.05})
+    assert loose.canonical_hash() == quick.canonical_hash()
+    assert turn(storage, config=loose).record.overrides == ("memory_factor=1.05",)
+
+
 def test_a_refusal_after_the_claim_releases_the_baton_and_leaves_a_line(
     storage: LocalFolderStorage, turn: Turn
 ) -> None:

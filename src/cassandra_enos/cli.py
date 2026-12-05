@@ -174,11 +174,14 @@ def _config_show(args: argparse.Namespace) -> int:
             supported_precisions=PRECISIONS,
         )
         try:
-            check_memory(memory, gpu)
+            check_memory(memory, gpu, factor=config.train.memory_factor)
         except MemoryEstimateError as error:
             print(f"fit             NO: {error}")
             return 1
-        print(f"fit             the estimate is within {args.gpu_memory_gb:g} GB")
+        print(
+            f"fit             the estimate times {config.train.memory_factor:g} is "
+            f"within {args.gpu_memory_gb:g} GB"
+        )
     return 0
 
 

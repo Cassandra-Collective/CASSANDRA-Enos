@@ -23,6 +23,8 @@ PERTURBED: dict[str, dict[str, Any]] = {
     "model.value_embedding_tables": {"model.value_embedding_tables": 0},
     "train.batch_size": {"train.batch_size": 16},
     "train.micro_batch_size": {"train.micro_batch_size": 2},
+    # It may not go below 1.
+    "train.memory_factor": {"train.memory_factor": 1.3},
 }
 
 
@@ -84,6 +86,7 @@ def test_the_split_of_hashed_and_unhashed_fields_is_the_agreed_one() -> None:
         "meta.gate",
         "data.manifest",
         "train.micro_batch_size",
+        "train.memory_factor",
         "eval.val_interval",
         "eval.val_batch_size",
         "log.log_interval",

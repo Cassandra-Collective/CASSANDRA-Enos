@@ -28,7 +28,7 @@ import torch
 
 from cassandra_enos.accounts import validate_account_label
 from cassandra_enos.clock import Clock, SystemClock
-from cassandra_enos.config import Config, RelayConfig
+from cassandra_enos.config import DEFAULT_MEMORY_FACTOR, Config, RelayConfig
 from cassandra_enos.device import DeviceInfo
 from cassandra_enos.metrics import ConsoleSink, JsonlSink, MetricsSink, TeeSink
 from cassandra_enos.provenance import CodeState, repo_root, result_code_differs
@@ -451,6 +451,10 @@ def run_turn(
         overrides.append("uncommitted_code")
     if setup.memory_override:
         overrides.append("memory")
+    if config.train.memory_factor != DEFAULT_MEMORY_FACTOR:
+        # A smaller margin lets through what the default would refuse, so it
+        # is recorded as an override is (FR-MOD-09).
+        overrides.append(f"memory_factor={config.train.memory_factor:g}")
     overrides += check_torch_version(
         None if info is None else str(info.get("torch_version")),
         torch_now,
