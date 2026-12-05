@@ -489,6 +489,7 @@ def run_turn(
             code_commit=setup.code.commit,
             torch_version=torch_now,
             overrides=(*overrides, *code_overrides),
+            compiled=request.compile_model,
         ),
         session=session or uuid.uuid4().hex,
         identity=identity,

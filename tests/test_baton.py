@@ -511,7 +511,9 @@ def test_the_next_holder_writes_the_line_of_a_session_that_died(
     storage: LocalFolderStorage, clock: FakeClock, take: Taker, save: Saver
 ) -> None:
     claimed = clock.now()
-    dead = take(storage, "member-a", gpu_type="A100", overrides=("uncommitted_code",))
+    dead = take(
+        storage, "member-a", gpu_type="A100", overrides=("uncommitted_code",), compiled=True
+    )
     clock.advance(INTERVAL)
     save(storage, dead, 10)
     heartbeat(storage, dead, step=10, clock=clock)
@@ -536,6 +538,7 @@ def test_the_next_holder_writes_the_line_of_a_session_that_died(
     assert lost.tokens_per_second == pytest.approx(20_000 / INTERVAL)
     assert lost.start_time < lost.end_time
     assert (lost.gate, lost.overrides, lost.takeover) == ("G1", ("uncommitted_code",), False)
+    assert lost.compiled, "what the dead session asked for is in the baton, so its line has it"
     assert claimed < clock.now()
 
     # The taker resumes at step 20, and its own line says it was a takeover.
@@ -552,6 +555,7 @@ def test_the_next_holder_writes_the_line_of_a_session_that_died(
         ("member-a", False, "session_lost"),
         ("member-b", True, "time_budget"),
     ]
+    assert [line.compiled for line in lines] == [True, False]
     assert lines[1].seconds == INTERVAL, "from claim to release"
     assert lines[1].tokens_per_second == 250.0, "the trainer's own figure"
     # The lines join up: nothing is counted twice and nothing is missing.
