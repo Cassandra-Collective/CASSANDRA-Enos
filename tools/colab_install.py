@@ -11,8 +11,10 @@ and the project itself is installed in place, so the ``enos`` command reads
 its code commit from this checkout.
 
 This script uses only the standard library, because it runs before anything
-is installed. It has been exercised on a CPU machine only: its behaviour on a
-real Colab runtime is unverified until a team member runs it there.
+is installed. It has run on a real Colab runtime once, on 5 December 2026: a
+T4 runtime with Python 3.13.16 and PyTorch 2.14.1, where it installed the
+pin. It does not check the Python version, and uv does not refuse a newer
+one than the project asks for.
 """
 
 import argparse

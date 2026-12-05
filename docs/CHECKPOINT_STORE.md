@@ -4,12 +4,21 @@ The team's checkpoint store is a private Hugging Face repository,
 `cassandra-collective/enos-checkpoints`. Every checkpoint, baton and run log of
 every run lives in it, under `runs/<run>/`.
 
-**Nothing in this guide has been run against the real repository.** The
-software was written and tested against a stand-in for Hugging Face, because
-an AI session has no token and must not have one. What the stand-in assumes
-about the real service is listed below, and one command, `enos relay
-check-store`, tries each assumption on the real repository. Run it before
-anything else.
+The software was written and tested against a stand-in for Hugging Face,
+because an AI session has no token and must not have one. What the stand-in
+assumes about the real service is listed below, and one command, `enos relay
+check-store`, tries each assumption on the real repository.
+
+**Only the store check has been run against the real repository**, twice,
+on 5 December 2026, in the owner's Colab session with the owner's token:
+once as the notebook runs it and once with `--compact`. Every line passed
+both times; the reports are in
+[the record of those runs](implementations/2026-12-05-store-check-on-colab.md).
+The squash was allowed, on a repository that held none of the project's
+objects, and the figure for what the store holds had not fallen straight
+afterwards. Nothing else in this guide has been run there: not a
+checkpoint, not a turn. The checks ran on Python 3.13, which the project's
+tests do not cover.
 
 ## Set up, once
 
