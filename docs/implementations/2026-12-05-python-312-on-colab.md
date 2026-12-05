@@ -206,8 +206,8 @@ All on a Windows 11 laptop, on a CPU. No GPU, no Colab.
   environment and the script's last check printed Python 3.12.10,
   cassandra-enos 0.1.0, torch 2.10.0+cpu and no GPU, and passed. `enos
   --version` ran from that environment. It took 1 minute 15 seconds
-  (measured, Windows 11 laptop, 5 December 2026), most of it the download
-  of PyTorch. On Windows the PyPI build of PyTorch has no CUDA, so this
+  (measured, Windows 11 laptop, 5 December 2026); how that time splits
+  between downloads and the rest was not measured. On Windows the PyPI build of PyTorch has no CUDA, so this
   shows the command and the check, and nothing about a GPU or about Colab.
 - **The install script's decisions:** `uv run pytest tests/test_colab.py`.
   The one command and its flags; that nothing is installed with `--system`;

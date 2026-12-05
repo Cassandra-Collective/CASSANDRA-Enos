@@ -168,6 +168,15 @@ The job is to make them runnable and to say exactly how to run them.
 | Local-folder backend | Two modes: one with an atomic conditional write, one without, as a shared mounted Drive behaves, so the read-back claim of FR-RLY-06 is tested |
 | Relay test in CI | A four-segment relay on a CPU in fp32 must be bit-identical to an uninterrupted run, and the five-seed comparison of the real test also runs, with the tiny model |
 | Checkpoint writing | The safetensors library writes the tensors straight to files, with no serialised copy in memory (measured: 1 MiB extra for 256 MiB). Each file is then hashed by reading it back in chunks. The trainer's snapshot is the one copy of the state in host memory |
+| G0 work order | The Python 3.12 environment and the guard first, as a piece with its own review, then the probe. Decided by the owner on 5 December 2026, from three options |
+| The G0 task and the record's probe spec | The owner's task of 5 December 2026 is the review of the spec the engineer proposed in the decision record, and supersedes it in five places: micro-batch 1 to 32, stopping at the first that does not fit; under 1 hour on the L4 and 20 minutes on the A100, with a reduced grid there (depths 12 and 24, both contexts); a checkpoint save; `torch.compile` measured on three configurations after a grid without it; one result line per configuration, appended after each, with a rerun skipping what is recorded. G0 also gains a part A before the grid: a first-contact smoke at depth 12 on the L4 in bf16, with about 50 steps on one fixed batch and a checkpoint loaded in a fresh process. The free T4 smoke run of decision 7 still comes before any unit is spent |
+| Probe vocabulary | The whole grid at 32,768, so cells differ in shape only, plus two rows at the real G1 and G2 shapes: depths 12 and 16, context 1,024, vocabulary 50,257 |
+| Probe cell order | Gate shapes first: part A, the flagship rows (depth 24 at 2,048, then 1,024), the G1 and G2 rows, then depths 20, 22 and the rest. Within a row the micro-batch rises. The `torch.compile` cells and the depth-24 save run last, each in its own process |
+| Probe results file | Appended locally and put to the store named by `ENOS_STORE`, under a prefix of the probe's own, after every configuration. A rerun reads it back and skips what is recorded. Needs `HF_TOKEN` in the session |
+| Depth-24 save time | A publish through the real checkpoint code to a local-folder store on Colab's disk: snapshot, write, hash, size. No upload to the real store. Upload time stays an estimate from the speeds measured on 5 December 2026 |
+| T4 smoke run | It also runs part A in fp16, with the smallest grid cell, all marked as a smoke run that never counts as a measurement and never causes a skip. An fp16 failure alone is recorded and does not hold the purchase |
+| Trainer hooks for the probe | Two additions to the one trainer, both off by default: an injectable token stream (seeded random tokens, or one fixed batch) that survives a restore, and an optional step timer that synchronises the GPU around forward-backward and around the optimizer step. No change to the model, the optimizer or a gate config |
+| G0 budget | If the run is on course to pass 8 compute units in total, stop and report. If the L4 or the A100 cannot be selected, stop; nothing else runs. The owner's task of 5 December 2026 |
 
 ## Where the work stands
 
@@ -272,15 +281,19 @@ approval. `docs/RELAY_TURN.md`, `docs/RELAY_ACCEPTANCE.md`,
 accounts. Every gate config except `bench` still refuses a T4, which is
 now intended.
 
-The order of work, proposed in the spec and not yet approved: the Python
-3.12 environment and the guard; the probe, built and reviewed; the smoke
-run on a free T4; purchase step (a) and the check that the L4 and the
-A100 are selectable; the probe on both; the relay acceptance test and G1.
+The order of work, set by the owner's answers of 5 December 2026: the
+Python 3.12 environment and the guard, **built** on the branch
+`g0-shape-probe` and waiting for review; the probe, built and reviewed,
+with its run sheet; the smoke run on a free T4; purchase step (a) and the
+check that the L4 and the A100 are selectable; G0 on the L4, then the
+reduced grid on the A100; the G0 report; the relay acceptance test and G1.
+**The probe is not built.** It starts after the owner's review of the
+environment piece.
 
 Still to ask the owner, when it starts to block:
 
-- The spec of the shape probe and its order of work: the owner's review
-  comes before any code.
+- The FR-BEN rewrite in the SRS (class B, SRS-10 and SRS-11): it goes in
+  with the probe's code, and the owner sees the wording first.
 - From the decisions of 5 December 2026: L4 or A100 for G3, from the
   probe's tokens per unit; and whether the store can hold two flagship
   checkpoints of 8.46 GB each.
