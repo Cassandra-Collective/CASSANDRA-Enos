@@ -274,6 +274,14 @@ What the tests show, all on a CPU:
   `worker.environment` has lines that only Linux runs (`os.sysconf`,
   `/proc/uptime`). CI on the pull request is the first Linux run, and it
   runs the whole command with real child processes.
+- The split of a step between forward-backward and the optimizer, at any
+  resolution that matters. The step timer reads the project's clock, which
+  is `time.monotonic`. On Windows with Python 3.12 that clock moves in
+  steps of 15.6 ms (read from `time.get_clock_info`, 5 December 2026), so a
+  tiny model's optimizer step can read as 0 there, and one cell of the CPU
+  trial did report a share of 0%. On Linux the same call is documented to
+  use `clock_gettime(CLOCK_MONOTONIC)`; its resolution on Colab was not
+  read. The clock was left as it is: it is shared with the relay.
 - Anything on a GPU: the readings of `torch.cuda`, the synchronising, a real
   out-of-memory error, bf16 on an L4 or an A100, fp16 with loss scaling on a
   T4. The fp16 path has never executed anywhere.
