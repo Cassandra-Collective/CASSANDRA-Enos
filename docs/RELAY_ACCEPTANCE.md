@@ -69,8 +69,8 @@ one member about two hours of one L4 and answers what nobody knows yet.
 3. In a new cell, run `!df -h /content`. The rehearsal writes about 40 GiB.
    If less is free, stop here and tell the team.
 4. Run the first three code cells. Write down what the install prints:
-   - the **PyTorch version** of the runtime, and whether the installer
-     replaced it;
+   - the **Python and PyTorch versions** of the environment the install
+     built. They must be 3.12 and 2.10.0;
    - the **GPU** as the software names it. It must say `L4`;
    - whether `git status --porcelain` printed anything. It must print nothing.
 5. Set `PART = "seeds"` and run the first three cells and the seeds cell.

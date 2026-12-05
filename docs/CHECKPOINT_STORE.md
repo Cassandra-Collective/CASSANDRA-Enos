@@ -196,11 +196,12 @@ Not tested by any command, and unknown:
 
 ## Colab
 
-`tools/colab_install.py` installs the locked versions of the project's
-dependencies. That now includes `huggingface_hub` 2.5.0, which replaces
-whatever version the Colab runtime came with. Other libraries in that
-runtime that depend on an older version may complain. The project does not
-use them.
+`tools/colab_install.py` builds the project's own Python 3.12 environment,
+with the locked versions of its dependencies. That includes
+`huggingface_hub` 2.5.0. The Colab runtime's own packages are left as they
+came. Until 5 December 2026 the script installed into the runtime's own
+Python and replaced its `huggingface_hub`; the store checks of that day ran
+that way, on Python 3.13.
 
 ## Using a folder instead
 
