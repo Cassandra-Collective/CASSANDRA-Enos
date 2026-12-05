@@ -11,7 +11,7 @@ refusal it drives has an explicit, recorded override.
 
 from dataclasses import dataclass
 
-from cassandra_enos.config import Config, ModelConfig
+from cassandra_enos.config import DEFAULT_MEMORY_FACTOR, Config, ModelConfig
 from cassandra_enos.device import DeviceInfo, Precision
 
 _FP32_BYTES = 4
@@ -99,22 +99,38 @@ def estimate_training_memory(config: Config, precision: Precision) -> MemoryEsti
 
 
 def check_memory(
-    estimate: MemoryEstimate, device: DeviceInfo, *, allow_overrun: bool = False
+    estimate: MemoryEstimate,
+    device: DeviceInfo,
+    *,
+    factor: float = DEFAULT_MEMORY_FACTOR,
+    allow_overrun: bool = False,
 ) -> bool:
-    """Refuse to start when the estimate exceeds the GPU's memory (FR-MOD-09).
+    """Refuse to start when the estimate, with its margin, exceeds the GPU (FR-MOD-09).
+
+    The estimate is arithmetic, and against measured peaks it runs low: by
+    up to 5% on an L4 and 7% on a G4, more for deep models and for large
+    micro-batches, and the memory PyTorch reserves is above the peak it
+    allocates. So the estimate is multiplied by ``factor`` before it is
+    compared with the card. A factor below 1 would be a way round the
+    check and is refused.
 
     Returns True when the estimate was over and the override let it through,
     so the caller can record that. On a device with no known memory limit (a
     CPU) there is nothing to compare against and the check passes.
     """
+    if factor < 1.0:
+        raise ValueError(f"the memory factor must be at least 1, not {factor!r}")
     limit = device.total_memory_bytes
-    if limit is None or estimate.total <= limit:
+    needed = estimate.total * factor
+    if limit is None or needed <= limit:
         return False
     if allow_overrun:
         return True
     gib = 1 << 30
     raise MemoryEstimateError(
-        f"estimated training memory is {estimate.total / gib:.1f} GiB, but {device.gpu_type} "
-        f"has {limit / gib:.1f} GiB. Lower train.micro_batch_size, or pass the explicit "
-        "override, which is recorded. The estimate is arithmetic and not yet calibrated."
+        f"estimated training memory is {estimate.total / gib:.1f} GiB, which with the safety "
+        f"factor of {factor:g} is {needed / gib:.1f} GiB, but {device.gpu_type} has "
+        f"{limit / gib:.1f} GiB. Lower train.micro_batch_size, or pass the explicit "
+        "override, which is recorded. The estimate is arithmetic; a configuration that "
+        "was measured to fit on this card may be trusted over it."
     )

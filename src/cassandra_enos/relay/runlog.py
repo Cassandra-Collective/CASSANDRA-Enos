@@ -102,6 +102,11 @@ class SegmentRecord:
     torch_version: str
     # Each explicit override the segment started with (FR-TRN-06, FR-MOD-09).
     overrides: tuple[str, ...] = ()
+    # Whether the segment was asked to train with torch.compile. It is what
+    # the session asked for, so it is known even for a session that died.
+    # A line written before the field existed reads as False: nothing
+    # compiled had been through the relay then.
+    compiled: bool = False
     schema: int = RUNLOG_SCHEMA
 
     def __post_init__(self) -> None:

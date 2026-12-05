@@ -375,7 +375,9 @@ def test_relay_accept_compares_the_runs_and_writes_the_record(
     assert "tolerance" in out
     assert "relay      differs by 0.000000: within" in out
     assert "repeat     differs by 0.000000" in out
-    assert "mixed      not run" in out
+    assert "mixed      not run (not required)" in out
+    assert "compiled   not run" in out
+    assert "comp relay not run" in out
     assert "does NOT let a gate run start" in out
     assert "Trained on a CPU" in out
 
@@ -384,7 +386,8 @@ def test_relay_accept_compares_the_runs_and_writes_the_record(
     assert record["relay_within"] is True
     assert record["relay"]["training_segments"] == 4
     assert record["on_gpus"] is False
-    assert len(record["not_tested"]) == 2
+    assert (record["compiled"], record["compiled_relay"]) == (None, None)
+    assert len(record["not_tested"]) == 3
 
     code, _, err = run(capsys, "relay", "accept", "--seeds", *seeds[:4], "--relay", "accept-relay")
     assert code == 2

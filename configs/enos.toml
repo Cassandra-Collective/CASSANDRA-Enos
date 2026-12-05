@@ -2,23 +2,28 @@
 #
 # PROVISIONAL. Depth 24 is the lower end of the roadmap's 24 to 26 range and
 # the 32,768-token vocabulary is the size of the public recipe the roadmap
-# cites. Both are placeholders: the depth waits on the L4 memory check, and
-# the corpus, vocabulary size, context length and batch size are set by the
-# ablations. The Enos tokenizer does not exist yet. Nothing here has been run.
+# cites. Both are placeholders, and so are the corpus and the batch size,
+# which the ablations set. The Enos tokenizer does not exist yet.
 #
-# This config can report a parameter count and a memory estimate. The trainer
-# refuses to start a run from it.
+# The context length is the owner's decision of 5 December 2026: 2,048, the
+# context of the public records that define the G3 line. The shape probe
+# measured this shape on an L4 that day, on random tokens: it trains at one
+# sequence per forward pass (17.93 GiB allocated, 19.06 GiB reserved of
+# 22.03) and runs out of memory at two. So the micro-batch here is 1. On a
+# card with more memory it can be larger; the card for G3 is chosen after
+# G2. No run has been made from this config, and the trainer refuses to
+# start one: it can report a parameter count and a memory estimate.
 
 [meta]
 name = "enos"
 description = "Cassandra Enos flagship, provisional shape"
 gate = "G3"
 status = "provisional"
-provisional_reason = "Depth, vocabulary, corpus, context length and batch size are decided by the L4 memory check and the ablations; the Enos tokenizer is not built yet."
+provisional_reason = "Depth, vocabulary, corpus and batch size are decided by the ablations, and the card for G3 after G2; the Enos tokenizer is not built yet."
 
 [model]
 depth = 24
-context_length = 1024
+context_length = 2048
 
 [tokenizer]
 name = "enos"
@@ -31,6 +36,7 @@ manifest_hash = ""
 
 [train]
 batch_size = 32
-micro_batch_size = 4
+# One sequence per forward pass: the most an L4 holds at this context.
+micro_batch_size = 1
 total_steps = 100000
 precision = "bf16"

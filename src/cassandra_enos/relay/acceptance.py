@@ -1,10 +1,17 @@
 """The relay acceptance test: its arithmetic, its record and the gate-run guard.
 
 The test trains one small run as four segments and compares it with an
-uninterrupted run of the same seed (FR-RLY-16). A second relay runs its
-segments on different GPU types (FR-RLY-17). Both pass if their final
-validation loss differs from the uninterrupted run's by no more than the
-spread between seeds (NFR-02).
+uninterrupted run of the same seed (FR-RLY-16). It passes if their final
+validation losses differ by no more than the spread between seeds (NFR-02).
+
+Three more runs may be part of it, each compared with the same
+uninterrupted run by the same spread:
+
+- a relay whose segments ran on different GPU types (FR-RLY-17). It is not
+  required. If it is given it has to be within the spread;
+- one uninterrupted run and one four-segment relay trained with
+  ``torch.compile``. A gate run may use ``torch.compile`` only when both
+  are within the spread.
 
 The spread is measured by the test itself: five uninterrupted runs, seeds 0
 to 4, and the tolerance is the highest final validation loss minus the
@@ -16,8 +23,10 @@ record of the comparison. It trains nothing. ``collect`` reads each run's
 result record and run log; ``build_acceptance_record`` does the arithmetic.
 
 No gate run may start until a record that passed is committed for the code in
-use (FR-RLY-18). ``require_acceptance_for_gate`` is that guard. A record made
-on a CPU, as the one CI makes, never satisfies it.
+use (FR-RLY-18). ``require_acceptance_for_gate`` is that guard, and it has two
+verdicts: one for a plain segment, one for a segment trained with
+``torch.compile``. A record made on a CPU, as the one CI makes, never
+satisfies either.
 """
 
 import json
@@ -39,7 +48,7 @@ from cassandra_enos.relay.checkpoint import results_prefix
 from cassandra_enos.relay.runlog import iso_time, read_run_log
 from cassandra_enos.relay.storage import ObjectNotFoundError, Storage
 
-ACCEPTANCE_SCHEMA = 1
+ACCEPTANCE_SCHEMA = 2
 ACCEPTANCE_DIR = "registry/relay_acceptance"
 # The owner's decision: five seeds, and a relay of four segments.
 REQUIRED_SEEDS = 5
@@ -73,6 +82,8 @@ class RunResult:
     gpu_types: tuple[str, ...]
     accounts: tuple[str, ...]
     training_segments: int
+    # How many of those segments were asked to train with torch.compile.
+    compiled_segments: int = 0
 
 
 @dataclass(frozen=True)
@@ -97,6 +108,16 @@ class AcceptanceRecord:
     # The same seed uninterrupted a second time (NFR-01). Reported, not judged.
     repeat: RunResult | None
     repeat_difference: float | None
+    # The same seed uninterrupted, trained with torch.compile, and how far it
+    # is from the plain uninterrupted run. None if it was not run.
+    compiled: RunResult | None
+    compiled_difference: float | None
+    compiled_within: bool | None
+    # A four-segment relay with every segment trained with torch.compile,
+    # against the same plain uninterrupted run. None if it was not run.
+    compiled_relay: RunResult | None
+    compiled_relay_difference: float | None
+    compiled_relay_within: bool | None
     # Whether every run trained on a GPU.
     on_gpus: bool
     not_tested: tuple[str, ...]
@@ -106,15 +127,24 @@ class AcceptanceRecord:
     def satisfies_gate_guard(self) -> bool:
         """Whether this record lets a gate run start (FR-RLY-18).
 
-        Both relays within the tolerance, every run on a GPU, and the mixed
-        relay really mixed: at least two GPU types among its segments.
+        The relay within the tolerance and every run on a GPU. A mixed-GPU
+        relay is not required since 5 December 2026; one that was run and
+        is outside the tolerance still fails the record (FR-RLY-17).
+        """
+        return self.relay_within and self.mixed_within is not False and self.on_gpus
+
+    @property
+    def satisfies_compiled_guard(self) -> bool:
+        """Whether this record lets a gate segment train with torch.compile.
+
+        Everything a plain segment needs, and both compiled runs within the
+        tolerance. A record without them says nothing about compiled
+        training, so it does not allow it.
         """
         return (
-            self.relay_within
-            and self.mixed is not None
-            and self.mixed_within is True
-            and self.on_gpus
-            and len(set(self.mixed.gpu_types)) >= 2
+            self.satisfies_gate_guard
+            and self.compiled_within is True
+            and self.compiled_relay_within is True
         )
 
     @property
@@ -160,6 +190,8 @@ class AcceptanceRecord:
                     "relay": relay,
                     "mixed": run(data["mixed"]),
                     "repeat": run(data["repeat"]),
+                    "compiled": run(data["compiled"]),
+                    "compiled_relay": run(data["compiled_relay"]),
                     "not_tested": tuple(data["not_tested"]),
                 }
             )
@@ -207,6 +239,7 @@ def collect(storage: Storage, run: str) -> RunResult:
         gpu_types=tuple(sorted({line.gpu_type for line in trained})),
         accounts=tuple(sorted({line.account for line in trained})),
         training_segments=len(trained),
+        compiled_segments=sum(1 for line in trained if line.compiled),
     )
 
 
@@ -223,6 +256,8 @@ def build_acceptance_record(
     mixed: RunResult | None,
     repeat: RunResult | None,
     now: float,
+    compiled: RunResult | None = None,
+    compiled_relay: RunResult | None = None,
     not_tested: Sequence[str] = (),
 ) -> AcceptanceRecord:
     """Compare the runs and state the outcome.
@@ -230,8 +265,28 @@ def build_acceptance_record(
     The tolerance is the highest final validation loss among the uninterrupted
     runs minus the lowest. A relay is within it when its final validation loss
     differs from the uninterrupted run of its own seed by no more than that.
+    The compiled runs are judged the same way, against the plain run.
+
+    The runs that set and use the tolerance must be plain, and the compiled
+    runs compiled in every segment. Otherwise the record would compare one
+    thing and report another.
     """
-    runs = [*seeds, relay, *(item for item in (mixed, repeat) if item is not None)]
+    plain = [*seeds, relay, *(item for item in (mixed, repeat) if item is not None)]
+    for item in plain:
+        if item.compiled_segments:
+            raise AcceptanceError(
+                f"run {item.run!r} has {item.compiled_segments} segment(s) trained with "
+                "torch.compile. The seed runs, the relay, the mixed relay and the repeat "
+                "must be plain: the tolerance is measured on them"
+            )
+    for given in (compiled, compiled_relay):
+        if given is not None and given.compiled_segments != given.training_segments:
+            raise AcceptanceError(
+                f"run {given.run!r} is given as a compiled run, but only "
+                f"{given.compiled_segments} of its {given.training_segments} segment(s) were "
+                "trained with torch.compile"
+            )
+    runs = [*plain, *(item for item in (compiled, compiled_relay) if item is not None)]
     config_hash = _one({item.config_hash for item in runs}, "the runs have different configs")
     code_commit = _one({item.code_commit for item in runs}, "the runs used different code")
     precision = _one(
@@ -246,7 +301,7 @@ def build_acceptance_record(
             f"the spread needs {REQUIRED_SEEDS} uninterrupted runs with different seeds, "
             f"got seeds {sorted(item.seed for item in seeds)}"
         )
-    for item in seeds if repeat is None else (*seeds, repeat):
+    for item in (*seeds, *(run for run in (repeat, compiled) if run is not None)):
         if item.training_segments != 1:
             raise AcceptanceError(
                 f"run {item.run!r} should be uninterrupted, but it has "
@@ -255,14 +310,15 @@ def build_acceptance_record(
     base = next((item for item in seeds if item.seed == relay.seed), None)
     if base is None:
         raise AcceptanceError(f"no uninterrupted run has the relay's seed {relay.seed}")
-    for other in (mixed, repeat):
+    for other in (mixed, repeat, compiled, compiled_relay):
         if other is not None and other.seed != relay.seed:
             raise AcceptanceError(f"run {other.run!r} must use the relay's seed {relay.seed}")
-    if relay.training_segments < REQUIRED_SEGMENTS:
-        raise AcceptanceError(
-            f"the relay must have {REQUIRED_SEGMENTS} segments that trained, and "
-            f"{relay.run!r} has {relay.training_segments}"
-        )
+    for name, chain in (("relay", relay), ("compiled relay", compiled_relay)):
+        if chain is not None and chain.training_segments < REQUIRED_SEGMENTS:
+            raise AcceptanceError(
+                f"the {name} must have {REQUIRED_SEGMENTS} segments that trained, and "
+                f"{chain.run!r} has {chain.training_segments}"
+            )
     if mixed is not None and (mixed.training_segments < 2 or len(set(mixed.gpu_types)) < 2):
         raise AcceptanceError(
             f"the mixed relay {mixed.run!r} trained on {', '.join(mixed.gpu_types) or 'nothing'}: "
@@ -272,7 +328,16 @@ def build_acceptance_record(
     losses = [item.val_loss for item in seeds]
     tolerance = max(losses) - min(losses)
     relay_difference = abs(relay.val_loss - base.val_loss)
-    mixed_difference = None if mixed is None else abs(mixed.val_loss - base.val_loss)
+
+    def against_base(item: RunResult | None) -> tuple[float | None, bool | None]:
+        if item is None:
+            return None, None
+        difference = abs(item.val_loss - base.val_loss)
+        return difference, difference <= tolerance
+
+    mixed_difference, mixed_within = against_base(mixed)
+    compiled_difference, compiled_within = against_base(compiled)
+    compiled_relay_difference, compiled_relay_within = against_base(compiled_relay)
     return AcceptanceRecord(
         created_at=iso_time(now),
         config_hash=config_hash,
@@ -286,9 +351,15 @@ def build_acceptance_record(
         relay_within=relay_difference <= tolerance,
         mixed=mixed,
         mixed_difference=mixed_difference,
-        mixed_within=None if mixed_difference is None else mixed_difference <= tolerance,
+        mixed_within=mixed_within,
         repeat=repeat,
         repeat_difference=None if repeat is None else abs(repeat.val_loss - base.val_loss),
+        compiled=compiled,
+        compiled_difference=compiled_difference,
+        compiled_within=compiled_within,
+        compiled_relay=compiled_relay,
+        compiled_relay_difference=compiled_relay_difference,
+        compiled_relay_within=compiled_relay_within,
         on_gpus=all(gpu != "cpu" for item in runs for gpu in item.gpu_types),
         not_tested=tuple(not_tested),
     )
@@ -302,14 +373,22 @@ def accept(
     mixed_run: str | None,
     repeat_run: str | None,
     now: float,
+    compiled_run: str | None = None,
+    compiled_relay_run: str | None = None,
     not_tested: Sequence[str] = (),
 ) -> AcceptanceRecord:
     """Read the acceptance runs from the store and compare them."""
+
+    def maybe(run: str | None) -> RunResult | None:
+        return None if run is None else collect(storage, run)
+
     return build_acceptance_record(
         seeds=[collect(storage, run) for run in seed_runs],
         relay=collect(storage, relay_run),
-        mixed=None if mixed_run is None else collect(storage, mixed_run),
-        repeat=None if repeat_run is None else collect(storage, repeat_run),
+        mixed=maybe(mixed_run),
+        repeat=maybe(repeat_run),
+        compiled=maybe(compiled_run),
+        compiled_relay=maybe(compiled_relay_run),
         now=now,
         not_tested=not_tested,
     )
@@ -325,19 +404,29 @@ def require_acceptance_for_gate(
     *,
     root: Path,
     code_differs: Callable[[str, str], bool],
+    compiled: bool = False,
 ) -> None:
-    """Refuse to start a gate run that no acceptance record covers (FR-RLY-18).
+    """Refuse a gate segment that no acceptance record covers (FR-RLY-18).
 
     A record covers the code in use when it passed the guard, is committed,
     and was measured on this commit or on an earlier one with no later change
     to the code that affects results. There is no override.
+
+    ``compiled`` says the segment is to train with torch.compile. It then
+    needs a record whose two compiled runs passed as well. A plain segment
+    is not held back by compiled runs that failed or were never run.
     """
     if not needs_acceptance(config):
         return
     gate = config.meta.gate
+    what = (
+        f"a {gate} run may not train with torch.compile"
+        if compiled
+        else f"a {gate} run may not start"
+    )
     if code.dirty:
         raise GateRunRefusedError(
-            f"a {gate} run may not start with uncommitted changes: no acceptance record can "
+            f"{what} with uncommitted changes: no acceptance record can "
             "cover code that is not committed"
         )
     seen: list[str] = []
@@ -353,7 +442,13 @@ def require_acceptance_for_gate(
             seen.append(f"{path.name}: {error}")
             continue
         if not record.satisfies_gate_guard:
-            seen.append(f"{path.name}: the test did not pass on GPUs with a mixed relay")
+            seen.append(f"{path.name}: the test did not pass on GPUs")
+            continue
+        if compiled and not record.satisfies_compiled_guard:
+            seen.append(
+                f"{path.name}: its compiled run and compiled relay were not both run and "
+                "within the tolerance"
+            )
             continue
         try:
             covered = record.code_commit == code.commit or (
@@ -370,7 +465,12 @@ def require_acceptance_for_gate(
             "results has changed since"
         )
     looked = "; ".join(seen) if seen else f"no record in {ACCEPTANCE_DIR}/"
+    needed = (
+        "the relay acceptance test has passed on Colab with its two compiled runs"
+        if compiled
+        else "the relay acceptance test has passed on Colab"
+    )
     raise GateRunRefusedError(
-        f"a {gate} run may not start until the relay acceptance test has passed on Colab for "
-        f"this code and its record is committed ({looked}). The test on a CPU does not count."
+        f"{what} until {needed} for this code and its record is committed ({looked}). "
+        "The test on a CPU does not count."
     )

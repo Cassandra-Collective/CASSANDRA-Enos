@@ -13,6 +13,11 @@ between seeds.
 What this does not show: anything about a GPU, bf16 or fp16, a real
 checkpoint store, or a relay across GPU types (FR-RLY-17). The record it
 produces must therefore not let a gate run start.
+
+The compiled runs of the test go the same way, with ``torch.compile`` stood
+in for by the model itself. That tries the path a compiled segment takes
+through the turn, the run log and the comparison, on every platform. It
+says nothing about what compiling does to a result.
 """
 
 from dataclasses import dataclass
@@ -43,6 +48,9 @@ from .conftest import CLEAN_CODE
 SEEDS = [f"accept-seed{seed}" for seed in range(5)]
 RELAY = "accept-relay"
 REPEAT = "accept-repeat"
+COMPILED = "accept-compiled"
+COMPILED_RELAY = "accept-compiled-relay"
+PARTLY_COMPILED = "accept-partly-compiled"
 MEMBERS = [f"member-{letter}" for letter in "abcd"]
 
 
@@ -54,7 +62,14 @@ class Acceptance:
     record: AcceptanceRecord
 
     def turn(
-        self, run: str, seed: int, account: str, *, max_steps: int | None = None, **changes: object
+        self,
+        run: str,
+        seed: int,
+        account: str,
+        *,
+        max_steps: int | None = None,
+        compile_model: bool = False,
+        **changes: object,
     ) -> TurnResult:
         config = changes.pop("config", self.config)
         assert isinstance(config, Config)
@@ -68,6 +83,7 @@ class Acceptance:
                 hours=None,
                 run=run,
                 max_steps=max_steps,
+                compile_model=compile_model,
             ),
             cache_dir=self.root / "cache" / run,
             scratch=self.root / "scratch" / run,
@@ -185,13 +201,94 @@ def test_the_validation_loss_compared_is_the_one_training_itself_measured(
 
 
 def test_a_record_made_on_a_cpu_lets_no_gate_run_start(acceptance: Acceptance) -> None:
-    """FR-RLY-18: the real test is on Colab, and includes a mixed-GPU relay."""
+    """FR-RLY-18: the real test is on Colab, on GPUs."""
     record = acceptance.record
     assert record.relay_within
     assert not record.on_gpus
     assert record.mixed is None
+    assert (record.compiled, record.compiled_relay) == (None, None)
     assert not record.satisfies_gate_guard
+    assert not record.satisfies_compiled_guard
     assert AcceptanceRecord.from_json(record.to_json()) == record
+
+
+def test_the_compiled_runs_go_through_the_turn_the_run_log_and_the_comparison(
+    acceptance: Acceptance, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """FR-RLY-16: a compiled run and a compiled relay, against the plain seed 0.
+
+    ``torch.compile`` is stood in for by the model itself, so the runs come
+    out equal to the plain ones and no compiler is needed. What is under
+    test is that ``--compile`` reaches the run log of every segment, that
+    the comparison reads it from there, and that it refuses a compiled relay
+    with a plain segment in it.
+    """
+    monkeypatch.setattr(torch, "compile", lambda model, *args, **kwargs: model)
+    storage = acceptance.storage
+    assert acceptance.turn(COMPILED, 0, "member-a", compile_model=True).complete
+    for number, member in enumerate(MEMBERS, start=1):
+        result = acceptance.turn(COMPILED_RELAY, 0, member, max_steps=30, compile_model=True)
+        assert result.record.compiled
+        assert result.complete is (number == len(MEMBERS))
+    # The third segment of this one forgets the flag.
+    for number, member in enumerate(MEMBERS, start=1):
+        acceptance.turn(PARTLY_COMPILED, 0, member, max_steps=30, compile_model=number != 3)
+    for run in (COMPILED, COMPILED_RELAY, PARTLY_COMPILED):
+        evaluate_val_loss(
+            storage,
+            run,
+            acceptance.config,
+            cache_dir=acceptance.root / "cache" / "eval",
+            scratch=acceptance.root / "scratch" / "eval",
+            clock=FakeClock(),
+            code=CLEAN_CODE,
+        )
+
+    assert [line.compiled for line in read_run_log(storage, COMPILED_RELAY)] == [True] * 4
+    assert [line.compiled for line in read_run_log(storage, RELAY)] == [False] * 4
+    segments = {
+        run: (collect(storage, run).training_segments, collect(storage, run).compiled_segments)
+        for run in (SEEDS[0], RELAY, COMPILED, COMPILED_RELAY, PARTLY_COMPILED)
+    }
+    assert segments == {
+        SEEDS[0]: (1, 0),
+        RELAY: (4, 0),
+        COMPILED: (1, 1),
+        COMPILED_RELAY: (4, 4),
+        PARTLY_COMPILED: (4, 3),
+    }
+
+    def compare(**changes: object) -> AcceptanceRecord:
+        arguments: dict[str, object] = {
+            "seed_runs": SEEDS,
+            "relay_run": RELAY,
+            "mixed_run": None,
+            "repeat_run": REPEAT,
+            "compiled_run": COMPILED,
+            "compiled_relay_run": COMPILED_RELAY,
+            "now": FakeClock().now(),
+        }
+        arguments.update(changes)
+        return accept(storage, **arguments)  # type: ignore[arg-type]
+
+    record = compare()
+    assert record.compiled is not None
+    assert record.compiled_relay is not None
+    assert (record.compiled.run, record.compiled_relay.run) == (COMPILED, COMPILED_RELAY)
+    # The stand-in compiles nothing, so the runs are the plain ones again.
+    assert (record.compiled_difference, record.compiled_relay_difference) == (0.0, 0.0)
+    assert (record.compiled_within, record.compiled_relay_within) == (True, True)
+    assert not record.on_gpus
+    assert not record.satisfies_compiled_guard, "a CPU record allows nothing"
+    assert AcceptanceRecord.from_json(record.to_json()) == record
+
+    with pytest.raises(AcceptanceError, match="only 3 of its 4 segment"):
+        compare(compiled_relay_run=PARTLY_COMPILED)
+    # A compiled run given as one of the runs that set the tolerance.
+    with pytest.raises(AcceptanceError, match="must be plain"):
+        compare(seed_runs=[COMPILED, *SEEDS[1:]], compiled_run=None, compiled_relay_run=None)
+    with pytest.raises(AcceptanceError, match="must be plain"):
+        compare(relay_run=COMPILED_RELAY, compiled_run=None, compiled_relay_run=None)
 
 
 def test_runs_that_are_unfinished_or_not_evaluated_cannot_be_compared(

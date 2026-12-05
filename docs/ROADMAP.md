@@ -128,7 +128,7 @@ Things to plan for:
 
 - A checkpoint for a model near one billion parameters, with momentum, is about 7–9 GB, so the store needs room for at least two.
 - Sessions can end without warning; work since the last checkpoint is lost.
-- Segments may land on different GPU types. Speed will differ; results must not, beyond numeric noise, and the acceptance test should include one mixed-GPU relay.
+- A run is expected to stay on one GPU type. Since 5 December 2026 the acceptance test needs no mixed-GPU relay: Colab gave no A100. Before a run is moved to another GPU type, one such relay is run and must be within the spread between seeds.
 
 ## Data, tokenizer and evaluation
 

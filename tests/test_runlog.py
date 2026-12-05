@@ -105,6 +105,17 @@ def test_a_line_survives_a_round_trip() -> None:
     assert SegmentRecord.from_dict(json.loads(original.to_json_line())) == original
 
 
+def test_a_line_says_whether_the_segment_was_compiled() -> None:
+    """The acceptance test must know which segments used torch.compile (FR-RLY-16)."""
+    assert json.loads(record().to_json_line())["compiled"] is False
+    compiled = record(compiled=True)
+    assert SegmentRecord.from_dict(json.loads(compiled.to_json_line())).compiled is True
+    # A line written before the field existed.
+    old = record().to_dict()
+    del old["compiled"]
+    assert SegmentRecord.from_dict(old).compiled is False
+
+
 def test_an_account_is_a_label_never_an_email_address() -> None:
     with pytest.raises(AccountLabelError, match="never by an email address"):
         record(account="someone@example.com")

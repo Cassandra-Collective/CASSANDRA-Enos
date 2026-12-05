@@ -200,6 +200,18 @@ def mixed(loss: float, gpus: tuple[str, ...] = ("A100", "L4")) -> RunResult:
     return run("accept-mixed", 0, loss, training_segments=4, gpu_types=gpus)
 
 
+def compiled(loss: float, **changes: Any) -> RunResult:
+    """The relay's seed, uninterrupted, trained with torch.compile."""
+    fields: dict[str, Any] = {"compiled_segments": 1, **changes}
+    return run("accept-compiled", 0, loss, **fields)
+
+
+def compiled_relay(loss: float, **changes: Any) -> RunResult:
+    """Four segments, every one trained with torch.compile."""
+    fields: dict[str, Any] = {"training_segments": 4, "compiled_segments": 4, **changes}
+    return run("accept-compiled-relay", 0, loss, **fields)
+
+
 def record(**changes: Any) -> AcceptanceRecord:
     arguments: dict[str, Any] = {
         "seeds": seeds(),
@@ -243,16 +255,65 @@ def test_a_relay_passes_at_the_tolerance_and_fails_just_beyond_it() -> None:
 
 def test_what_lets_a_gate_run_start() -> None:
     assert record().satisfies_gate_guard
+    # The mixed-GPU relay is not required since 5 December 2026 (FR-RLY-17).
+    without_mixed = record(mixed=None)
+    assert without_mixed.satisfies_gate_guard
+    assert without_mixed.mixed_within is None
     cases: dict[str, dict[str, Any]] = {
-        "no mixed relay": {"mixed": None},
+        # One that was run and failed is not ignored.
         "a mixed relay outside the tolerance": {"mixed": mixed(3.400)},
         "a relay outside the tolerance": {"relay": relay(3.400)},
         "a run on a CPU": {"relay": relay(3.310, gpu_types=("cpu",))},
     }
     for why, changes in cases.items():
         assert not record(**changes).satisfies_gate_guard, why
-    assert record(mixed=None).mixed_within is None
     assert not record(relay=relay(3.310, gpu_types=("cpu",))).on_gpus
+
+
+def test_what_lets_a_gate_run_train_with_torch_compile() -> None:
+    """Both compiled runs, each within the spread of the plain run (FR-RLY-16, 18)."""
+    base = LOSSES[0]
+    tolerance = max(LOSSES) - min(LOSSES)
+    both = record(compiled=compiled(3.305), compiled_relay=compiled_relay(3.295))
+    assert both.compiled_difference == pytest.approx(0.005)
+    assert both.compiled_relay_difference == pytest.approx(0.005)
+    assert (both.compiled_within, both.compiled_relay_within) == (True, True)
+    assert both.satisfies_gate_guard
+    assert both.satisfies_compiled_guard
+    at_the_edge = record(
+        compiled=compiled(base + tolerance), compiled_relay=compiled_relay(base - tolerance)
+    )
+    assert at_the_edge.satisfies_compiled_guard, "no more than the spread"
+
+    cases: dict[str, dict[str, Any]] = {
+        "no compiled runs": {},
+        "no compiled relay": {"compiled": compiled(3.305)},
+        "no compiled run": {"compiled_relay": compiled_relay(3.305)},
+        "a compiled run outside": {
+            "compiled": compiled(base + tolerance + 1e-6),
+            "compiled_relay": compiled_relay(3.305),
+        },
+        "a compiled relay outside": {
+            "compiled": compiled(3.305),
+            "compiled_relay": compiled_relay(base - tolerance - 1e-6),
+        },
+    }
+    for why, changes in cases.items():
+        made = record(**changes)
+        assert not made.satisfies_compiled_guard, why
+        # Plain gate runs do not depend on the compiled runs.
+        assert made.satisfies_gate_guard, why
+
+    # A record that fails for plain runs allows nothing compiled either.
+    failed = record(
+        relay=relay(3.400), compiled=compiled(3.305), compiled_relay=compiled_relay(3.305)
+    )
+    assert not failed.satisfies_compiled_guard
+    on_a_cpu = record(
+        compiled=compiled(3.305, gpu_types=("cpu",)), compiled_relay=compiled_relay(3.305)
+    )
+    assert not on_a_cpu.on_gpus
+    assert not on_a_cpu.satisfies_gate_guard
 
 
 def test_the_record_says_when_the_comparison_cannot_tell_noise_from_a_fault() -> None:
@@ -272,7 +333,11 @@ def test_every_acceptance_record_committed_to_the_repository_can_be_read() -> No
 
 
 def test_a_record_survives_a_round_trip() -> None:
-    for original in (record(), record(mixed=None, repeat=None, not_tested=("the T4",))):
+    for original in (
+        record(),
+        record(mixed=None, repeat=None, not_tested=("the T4",)),
+        record(compiled=compiled(3.305), compiled_relay=compiled_relay(3.295)),
+    ):
         assert AcceptanceRecord.from_json(original.to_json()) == original
     with pytest.raises(AcceptanceError, match="cannot be read"):
         AcceptanceRecord.from_json("not json")
@@ -298,6 +363,31 @@ def test_a_record_survives_a_round_trip() -> None:
         ({"relay": relay(3.31, code_commit="e" * 40)}, "different code"),
         ({"relay": relay(3.31, eval_precision="fp16")}, "different precisions"),
         ({"relay": relay(3.31, eval_gpu_type="A100")}, "evaluate them all on one GPU type"),
+        # The runs that set and use the tolerance must be plain.
+        (
+            {"seeds": [*seeds()[:4], run("accept-seed4", 4, 3.3, compiled_segments=1)]},
+            "'accept-seed4' has 1 segment\\(s\\) trained with torch.compile",
+        ),
+        ({"relay": relay(3.31, compiled_segments=2)}, "must be plain"),
+        ({"repeat": run("p", 0, 3.3, compiled_segments=1)}, "must be plain"),
+        # And the compiled runs compiled in every segment.
+        ({"compiled": compiled(3.3, compiled_segments=0)}, "only 0 of its 1 segment"),
+        (
+            {"compiled_relay": compiled_relay(3.3, compiled_segments=3)},
+            "only 3 of its 4 segment",
+        ),
+        (
+            {"compiled": compiled(3.3, training_segments=2, compiled_segments=2)},
+            "'accept-compiled' should be uninterrupted",
+        ),
+        (
+            {"compiled_relay": compiled_relay(3.3, training_segments=3, compiled_segments=3)},
+            "the compiled relay must have 4 segments that trained",
+        ),
+        (
+            {"compiled": run("c", 2, 3.3, compiled_segments=1)},
+            "must use the relay's seed 0",
+        ),
     ],
     ids=[
         "four-seeds",
@@ -312,6 +402,14 @@ def test_a_record_survives_a_round_trip() -> None:
         "code",
         "precision",
         "evaluated-on-two-gpus",
+        "a-compiled-seed-run",
+        "a-compiled-relay-segment",
+        "a-compiled-repeat",
+        "a-compiled-run-that-was-plain",
+        "a-compiled-relay-with-a-plain-segment",
+        "a-compiled-run-that-was-continued",
+        "a-compiled-relay-of-three",
+        "compiled-seed",
     ],
 )
 def test_runs_that_cannot_be_compared_are_refused(changes: dict[str, Any], message: str) -> None:
@@ -343,6 +441,7 @@ def guard(repo: Path, config: Config, **changes: Any) -> None:
         code_differs=changes.pop(
             "code_differs", lambda old, new: result_code_differs(old, new, root=repo)
         ),
+        compiled=changes.pop("compiled", False),
     )
 
 
@@ -494,11 +593,11 @@ def test_nothing_overrides_the_guard(tiny_config: Config, scratch_repo: Path) ->
 @pytest.mark.parametrize(
     ("changes", "message"),
     [
-        ({"mixed": None}, "did not pass on GPUs with a mixed relay"),
-        ({"relay": relay(3.400)}, "did not pass on GPUs with a mixed relay"),
-        ({"relay": relay(3.310, gpu_types=("cpu",))}, "did not pass on GPUs with a mixed relay"),
+        ({"mixed": mixed(3.400)}, "the test did not pass on GPUs"),
+        ({"relay": relay(3.400)}, "the test did not pass on GPUs"),
+        ({"relay": relay(3.310, gpu_types=("cpu",))}, "the test did not pass on GPUs"),
     ],
-    ids=["no-mixed-relay", "relay-outside", "on-a-cpu"],
+    ids=["mixed-relay-outside", "relay-outside", "on-a-cpu"],
 )
 def test_a_record_that_did_not_pass_lets_no_gate_run_start(
     tiny_config: Config, scratch_repo: Path, changes: dict[str, Any], message: str
@@ -507,6 +606,48 @@ def test_a_record_that_did_not_pass_lets_no_gate_run_start(
     commit_record(scratch_repo, dataclasses.replace(record(**changes), code_commit=head))
     with pytest.raises(GateRunRefusedError, match=message):
         guard(scratch_repo, gate_config(tiny_config))
+
+
+def test_a_record_without_a_mixed_relay_lets_a_gate_run_start(
+    tiny_config: Config, scratch_repo: Path
+) -> None:
+    """The owner's decision of 5 December 2026: Colab gave no A100 (FR-RLY-17)."""
+    head = git(scratch_repo, "rev-parse", "HEAD")
+    commit_record(scratch_repo, dataclasses.replace(record(mixed=None), code_commit=head))
+    guard(scratch_repo, gate_config(tiny_config))
+
+
+def test_a_compiled_gate_segment_needs_a_record_with_both_compiled_runs(
+    tiny_config: Config, scratch_repo: Path
+) -> None:
+    config = gate_config(tiny_config)
+    head = git(scratch_repo, "rev-parse", "HEAD")
+    with pytest.raises(GateRunRefusedError, match=r"may not train with torch\.compile"):
+        guard(scratch_repo, config, compiled=True)
+
+    # A record that is good for plain runs and has no compiled runs.
+    commit_record(scratch_repo, dataclasses.replace(record(), code_commit=head))
+    guard(scratch_repo, config)
+    with pytest.raises(GateRunRefusedError) as refusal:
+        guard(scratch_repo, config, compiled=True)
+    assert "a G1 run may not train with torch.compile" in str(refusal.value)
+    assert "its compiled run and compiled relay were not both run" in str(refusal.value)
+    assert "with its two compiled runs" in str(refusal.value)
+
+    # One whose compiled relay is outside the tolerance: still no.
+    outside = record(compiled=compiled(3.305), compiled_relay=compiled_relay(3.400))
+    commit_record(scratch_repo, dataclasses.replace(outside, code_commit=head), "b.json")
+    guard(scratch_repo, config)
+    with pytest.raises(GateRunRefusedError, match=r"may not train with torch\.compile"):
+        guard(scratch_repo, config, compiled=True)
+
+    # One with both within it: yes, for plain and for compiled.
+    both = record(compiled=compiled(3.305), compiled_relay=compiled_relay(3.295))
+    commit_record(scratch_repo, dataclasses.replace(both, code_commit=head), "c.json")
+    guard(scratch_repo, config, compiled=True)
+    guard(scratch_repo, config)
+    # A run that belongs to no gate may compile without any record.
+    guard(scratch_repo, tiny_config, compiled=True)
 
 
 def test_a_record_from_a_commit_this_history_does_not_hold_is_not_enough(

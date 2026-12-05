@@ -94,7 +94,9 @@ def prepare_run(
 
     parameters = count_parameters(config.model, config.tokenizer.vocab_size)
     memory = estimate_training_memory(config, precision)
-    memory_override = check_memory(memory, device, allow_overrun=allow_memory_overrun)
+    memory_override = check_memory(
+        memory, device, factor=config.train.memory_factor, allow_overrun=allow_memory_overrun
+    )
 
     code = code or read_code_state()
     dirty_override = require_clean(code, allow_dirty=allow_dirty)
@@ -132,7 +134,8 @@ def prepare_synthetic(
 
     The precision check and the uncommitted-code check are the run's own. The
     memory estimate is computed and never refuses: the probe exists to test
-    that estimate, so ``memory_override`` says whether it was exceeded.
+    that estimate, so ``memory_override`` says whether the check, with its
+    safety factor, would have refused.
     """
     device = device or detect_device()
     precision = resolve_precision(
@@ -142,7 +145,9 @@ def prepare_synthetic(
     )
     parameters = count_parameters(config.model, config.tokenizer.vocab_size)
     memory = estimate_training_memory(config, precision)
-    memory_override = check_memory(memory, device, allow_overrun=True)
+    memory_override = check_memory(
+        memory, device, factor=config.train.memory_factor, allow_overrun=True
+    )
     code = code or read_code_state()
     dirty_override = require_clean(code, allow_dirty=allow_dirty)
     return TrainerSetup(

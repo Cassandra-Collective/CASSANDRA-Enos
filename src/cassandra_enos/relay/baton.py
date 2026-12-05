@@ -109,6 +109,8 @@ class SegmentStart:
     torch_version: str
     # The explicit overrides the segment starts with (FR-TRN-06, FR-MOD-09).
     overrides: tuple[str, ...] = ()
+    # Whether the session was asked to train with torch.compile.
+    compiled: bool = False
 
 
 @dataclass(frozen=True)
@@ -149,6 +151,9 @@ class OpenSegment:
     last_checkpoint_step: int | None
     # How old the heartbeat may get before the baton is stale.
     stale_after_seconds: float
+    # Whether the session was asked to train with torch.compile. It is
+    # kept here so that the line of a session that died still says so.
+    compiled: bool = False
 
     def to_dict(self) -> JsonDict:
         data = dataclasses.asdict(self)
@@ -347,6 +352,7 @@ def _take(
             code_commit=start.code_commit,
             torch_version=start.torch_version,
             overrides=tuple(start.overrides),
+            compiled=start.compiled,
             takeover=as_takeover,
             fallback=False,
             started_at=now,
@@ -665,6 +671,7 @@ def _record(
         code_commit=segment.code_commit,
         torch_version=segment.torch_version,
         overrides=segment.overrides,
+        compiled=segment.compiled,
     )
 
 

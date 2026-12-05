@@ -5,6 +5,8 @@ fp32 with the tiny model, a fake clock and the local-folder store.
 """
 
 import json
+import os
+import shutil
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -538,6 +540,16 @@ def test_uncommitted_code_needs_the_override_and_the_run_log_records_it(
     assert result.record.overrides == ("uncommitted_code",)
 
 
+def test_a_memory_factor_other_than_the_default_is_written_to_the_run_log(
+    storage: LocalFolderStorage, turn: Turn, quick: Config
+) -> None:
+    """A smaller margin lets through what the default refuses (FR-MOD-09)."""
+    assert turn(storage).record.overrides == ()
+    loose = quick.with_overrides({"train.memory_factor": 1.05})
+    assert loose.canonical_hash() == quick.canonical_hash()
+    assert turn(storage, config=loose).record.overrides == ("memory_factor=1.05",)
+
+
 def test_a_refusal_after_the_claim_releases_the_baton_and_leaves_a_line(
     storage: LocalFolderStorage, turn: Turn
 ) -> None:
@@ -566,6 +578,30 @@ def test_a_refusal_after_the_claim_releases_the_baton_and_leaves_a_line(
     assert refused.tokens_trained == 0
 
 
+@pytest.mark.skipif(
+    os.name == "nt" and shutil.which("cl") is None,
+    reason="torch.compile on Windows needs the Microsoft C++ compiler (cl), which is not on PATH",
+)
+def test_a_compiled_segment_trains_and_the_next_resumes_from_its_checkpoint(
+    storage: LocalFolderStorage, turn: Turn
+) -> None:
+    """A real compile, through the whole turn, twice: start, then resume.
+
+    Checkpoints come from the plain model, so the second compiled segment
+    loads what the first saved. A run that belongs to no gate needs no
+    acceptance record to compile.
+    """
+    first = turn(storage, compile_model=True)
+    second = turn(storage, compile_model=True, account="member-b")
+    assert (first.record.compiled, second.record.compiled) == (True, True)
+    assert (first.record.start_step, first.record.end_step) == (0, 6)
+    assert (second.record.start_step, second.record.end_step) == (6, 12)
+    assert [line.compiled for line in read_run_log(storage, RUN)] == [True, True]
+    # A plain segment continues the same run.
+    third = turn(storage, account="member-c")
+    assert (third.record.compiled, third.record.start_step) == (False, 12)
+
+
 # The gate-run guard (FR-RLY-18)
 
 
@@ -584,21 +620,44 @@ def test_a_gate_run_does_not_start_without_the_acceptance_record(
     passed = build_acceptance_record(
         seeds=[accepted(f"s{seed}", seed, 3.30 + seed / 100) for seed in range(5)],
         relay=accepted("relay", 0, 3.31, training_segments=4),
-        mixed=accepted("mixed", 0, 3.31, training_segments=4, gpu_types=("A100", "L4")),
+        mixed=None,
         repeat=None,
         now=1_800_000_000.0,
     )
-    assert passed.satisfies_gate_guard
+    assert passed.satisfies_gate_guard, "no mixed-GPU relay is needed (FR-RLY-17)"
+    assert not passed.satisfies_compiled_guard, "and it has no compiled runs"
     folder = scratch_repo / ACCEPTANCE_DIR
     folder.mkdir(parents=True)
     (folder / "20270115.json").write_text(passed.to_json(), encoding="utf-8", newline="\n")
     git(scratch_repo, "add", ".")
     git(scratch_repo, "commit", "-q", "-m", "record the relay acceptance test")
 
+    # The record has no compiled runs, so the run may not start compiled.
+    untouched = snapshot_of(storage)
+    with pytest.raises(GateRunRefusedError, match=r"a G1 run may not train with torch\.compile"):
+        turn(storage, config=gate_run, repository=scratch_repo, compile_model=True)
+    assert snapshot_of(storage) == untouched, "nothing was claimed"
+
     first = turn(storage, config=gate_run, repository=scratch_repo)
     assert (first.record.gate, first.record.end_step) == ("G1", 6)
+    assert first.record.compiled is False
 
-    # The guard is on the start of a gate run. Later segments are not asked again.
+    # Nor may a later segment: a run can mix compiled and plain segments, so
+    # every compiled gate segment is asked. The refusal comes before the
+    # claim and changes nothing in the store.
+    before = snapshot_of(storage)
+    with pytest.raises(GateRunRefusedError, match="were not both run"):
+        turn(
+            storage,
+            config=gate_run,
+            repository=scratch_repo,
+            account="member-b",
+            compile_model=True,
+        )
+    assert snapshot_of(storage) == before
+
+    # For a plain segment the guard is on the start of a gate run. Later plain
+    # segments are not asked again.
     (folder / "20270115.json").unlink()
     git(scratch_repo, "commit", "-q", "-am", "remove the record")
     assert turn(storage, config=gate_run, repository=scratch_repo, account="member-b").record

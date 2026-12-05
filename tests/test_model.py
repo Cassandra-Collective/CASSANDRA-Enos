@@ -8,7 +8,7 @@ from typing import Any
 import pytest
 import torch
 
-from cassandra_enos.config import Config, ModelConfig
+from cassandra_enos.config import Config, ConfigError, ModelConfig
 from cassandra_enos.device import DeviceInfo, cpu_device
 from cassandra_enos.model import (
     GPT,
@@ -265,6 +265,97 @@ def test_the_memory_refusal_has_an_explicit_override_that_is_reported() -> None:
     estimate = estimate_training_memory(Config.named("g1"), "bf16")
     assert check_memory(estimate, gpu(8.0), allow_overrun=True) is True
     assert check_memory(estimate, gpu(22.5), allow_overrun=True) is False
+
+
+# What PyTorch reported on Colab on 5 December 2026.
+L4_BYTES = 23_659_151_360
+G4_BYTES = 101_974_081_536
+
+
+def card(total_bytes: int) -> DeviceInfo:
+    return DeviceInfo(
+        kind="cuda",
+        name="test",
+        gpu_type="test",
+        total_memory_bytes=total_bytes,
+        supported_precisions=("bf16", "fp16", "fp32"),
+    )
+
+
+def flagship(context: int, micro_batch: int) -> Config:
+    return Config.named("enos").with_overrides(
+        {"model.context_length": context, "train.micro_batch_size": micro_batch}
+    )
+
+
+@pytest.mark.parametrize(
+    ("context", "micro_batch", "total_bytes", "fitted"),
+    [
+        # The L4: what fitted and what ran out of memory.
+        (2048, 1, L4_BYTES, True),
+        (1024, 2, L4_BYTES, True),
+        (2048, 2, L4_BYTES, False),
+        (1024, 4, L4_BYTES, False),
+        # The G4. A flat margin of a GiB let the last two through.
+        (2048, 8, G4_BYTES, True),
+        (1024, 16, G4_BYTES, True),
+        (2048, 16, G4_BYTES, False),
+        (1024, 32, G4_BYTES, False),
+    ],
+)
+def test_the_memory_check_agrees_with_what_was_measured_on_colab(
+    context: int, micro_batch: int, total_bytes: int, fitted: bool
+) -> None:
+    """The flagship shape on the two cards of 5 December 2026 (FR-MOD-09).
+
+    Without the factor the check passed four of these that then ran out of
+    memory. The cards' sizes are the ones PyTorch reported.
+    """
+    estimate = estimate_training_memory(flagship(context, micro_batch), "bf16")
+    if fitted:
+        assert check_memory(estimate, card(total_bytes)) is False
+    else:
+        with pytest.raises(MemoryEstimateError, match=r"safety factor of 1\.15"):
+            check_memory(estimate, card(total_bytes))
+
+
+def test_the_enos_config_is_the_shape_that_was_measured_to_fit_an_l4() -> None:
+    """Context 2,048 at one sequence per forward pass (NFR-04, CFG-1).
+
+    The owner's decision of 5 December 2026, from the probe's result on an
+    L4. The config before it, 1,024 at micro-batch 4, ran out of memory.
+    """
+    enos = Config.named("enos")
+    assert (enos.model.context_length, enos.train.micro_batch) == (2048, 1)
+    assert enos.train.accumulation_steps == 32
+    assert check_memory(estimate_training_memory(enos, "bf16"), card(L4_BYTES)) is False
+
+
+def test_the_estimate_alone_would_have_passed_what_ran_out_of_memory() -> None:
+    """Why the factor exists: these four are inside the card by the estimate."""
+    for context, micro_batch, total_bytes in (
+        (2048, 2, L4_BYTES),
+        (1024, 4, L4_BYTES),
+        (2048, 16, G4_BYTES),
+        (1024, 32, G4_BYTES),
+    ):
+        estimate = estimate_training_memory(flagship(context, micro_batch), "bf16")
+        assert estimate.total <= total_bytes
+        assert check_memory(estimate, card(total_bytes), factor=1.0) is False
+
+
+def test_a_memory_factor_below_one_is_refused(tiny_config: Config) -> None:
+    estimate = estimate_training_memory(tiny_config, "fp32")
+    with pytest.raises(ValueError, match="at least 1"):
+        check_memory(estimate, card(L4_BYTES), factor=0.9)
+    with pytest.raises(ConfigError, match=r"train\.memory_factor must be at least 1"):
+        tiny_config.with_overrides({"train.memory_factor": 0.9})
+    assert tiny_config.train.memory_factor == 1.15
+
+
+def test_the_memory_factor_is_not_part_of_a_runs_identity(tiny_config: Config) -> None:
+    other = tiny_config.with_overrides({"train.memory_factor": 1.3})
+    assert other.canonical_hash() == tiny_config.canonical_hash()
 
 
 def test_the_memory_check_passes_where_there_is_no_gpu(tiny_config: Config) -> None:

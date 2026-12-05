@@ -18,7 +18,12 @@ message and the cell it came from are what to report.
 2. Open `notebooks/relay_turn.ipynb` in Colab. From GitHub, use
    *File → Open notebook → GitHub* and paste the repository address.
 3. *Runtime → Change runtime type*: pick the GPU the team agreed for the run.
+   Once in the session, before that, try the G4: see "Which cards connect"
+   below.
 4. In the first code cell, set:
+   - `EXPECT_GPU`: the card you picked, such as `L4`. Colab connects an L4
+     when the chosen card is not available, and charges for it. The cell
+     reads the card's name and stops the notebook at once if it is another.
    - `ACCOUNT_LABEL`: a short label for your account, such as `member-a`.
      Never an email address; the command refuses one.
    - `BURN_RATE`: the compute units per hour Colab shows for this runtime,
@@ -40,6 +45,31 @@ twice aborts without saving.
 
 Before you save a copy of the notebook anywhere, clear its outputs: a
 committed notebook must carry none.
+
+When the turn is over, open *Runtime → Manage sessions* and see that it says
+"No active sessions", then close the Colab tab. A session that is still
+listed is charged, and a tab left open offers *Reconnect*, which connects a
+paid card again.
+
+## Which cards connect
+
+The card for G3 is chosen after G1 and G2, between the L4 and the G4, and the
+choice needs to know whether a G4 can be had. So once in each session,
+before the turn:
+
+1. *Runtime → Change runtime type*: G4. Connect.
+2. Wait for a runtime, at most about eight minutes. Colab either connects
+   the G4 or, after five to eight minutes, connects an L4 and says "The
+   selected GPU type was not available".
+3. Read the GPU's memory in the Resources panel: about 95 GB is a G4, 22.5 GB
+   is an L4.
+4. **End that runtime at once** (*Runtime → Disconnect and delete runtime*).
+   A connected G4 costs about 0.2 units a minute.
+5. Add a line to [`registry/card_availability.md`](../registry/card_availability.md):
+   the date, the hour, the card asked for, the card that came, and the
+   minutes it took.
+6. Choose the L4 again. Colab resets the runtime type to L4 after a fall
+   back, but not after a G4 that connected.
 
 ## What the notebook does
 

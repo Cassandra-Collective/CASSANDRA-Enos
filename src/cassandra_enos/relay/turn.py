@@ -28,7 +28,7 @@ import torch
 
 from cassandra_enos.accounts import validate_account_label
 from cassandra_enos.clock import Clock, SystemClock
-from cassandra_enos.config import Config, RelayConfig
+from cassandra_enos.config import DEFAULT_MEMORY_FACTOR, Config, RelayConfig
 from cassandra_enos.device import DeviceInfo
 from cassandra_enos.metrics import ConsoleSink, JsonlSink, MetricsSink, TeeSink
 from cassandra_enos.provenance import CodeState, repo_root, result_code_differs
@@ -434,10 +434,21 @@ def run_turn(
         total_steps=config.train.total_steps,
     )
     info = read_run_info(storage, run)
-    if read_baton(storage, run) is None:
-        # The run's first segment is where a gate run starts (FR-RLY-18).
-        require_acceptance_for_gate(config, setup.code, root=repository, code_differs=differs)
-    elif info is not None and run_gate(info) != config.meta.gate:
+    first_segment = read_baton(storage, run) is None
+    if first_segment or request.compile_model:
+        # The run's first segment is where a gate run starts, and it needs the
+        # acceptance record. So does every later segment that is to train with
+        # torch.compile: a run may mix compiled and plain segments, so the
+        # first segment's check says nothing about this one (FR-RLY-18). Both
+        # come before the claim, so a refusal changes nothing in the store.
+        require_acceptance_for_gate(
+            config,
+            setup.code,
+            root=repository,
+            code_differs=differs,
+            compiled=request.compile_model,
+        )
+    if not first_segment and info is not None and run_gate(info) != config.meta.gate:
         # The gate is not in the config hash. Without this, a run could start
         # with no gate, pass no guard, and be given a gate afterwards.
         raise ResumeRefusedError(
@@ -451,6 +462,10 @@ def run_turn(
         overrides.append("uncommitted_code")
     if setup.memory_override:
         overrides.append("memory")
+    if config.train.memory_factor != DEFAULT_MEMORY_FACTOR:
+        # A smaller margin lets through what the default would refuse, so it
+        # is recorded as an override is (FR-MOD-09).
+        overrides.append(f"memory_factor={config.train.memory_factor:g}")
     overrides += check_torch_version(
         None if info is None else str(info.get("torch_version")),
         torch_now,
@@ -485,6 +500,7 @@ def run_turn(
             code_commit=setup.code.commit,
             torch_version=torch_now,
             overrides=(*overrides, *code_overrides),
+            compiled=request.compile_model,
         ),
         session=session or uuid.uuid4().hex,
         identity=identity,

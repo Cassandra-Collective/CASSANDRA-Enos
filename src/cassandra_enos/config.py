@@ -32,6 +32,13 @@ _HASHED = "hashed"
 _CHOICES = "choices"
 
 
+# The memory estimate is multiplied by this before it is compared with the
+# card (FR-MOD-09). On the 72 configurations measured on an L4 and a G4 on
+# 5 December 2026, any factor from 1.08 to 1.17 refuses every one that ran
+# out of memory and none that fitted; 1.15 is the cautious end.
+DEFAULT_MEMORY_FACTOR = 1.15
+
+
 class ConfigError(ValueError):
     """A config file or value is invalid."""
 
@@ -160,9 +167,18 @@ class TrainConfig:
     # split changes rounding order but not the mathematics, and a smaller GPU
     # needs a different split, so it is not hashed (FR-TRN-03).
     micro_batch_size: int = unhashed(0)
+    # The safety factor on the memory estimate (FR-MOD-09). It decides
+    # whether a run may start and changes no result, so it is not hashed.
+    # A value other than the default is written to the run log.
+    memory_factor: float = unhashed(DEFAULT_MEMORY_FACTOR)
 
     def __post_init__(self) -> None:
         _require(self.batch_size >= 1, "train.batch_size must be at least 1")
+        _require(
+            self.memory_factor >= 1.0,
+            "train.memory_factor must be at least 1: it is a margin on the memory "
+            "estimate, and the explicit override is the way past the check",
+        )
         _require(self.total_steps >= 1, "train.total_steps must be at least 1")
         _require(self.micro_batch_size >= 0, "train.micro_batch_size must not be negative")
         _require(
