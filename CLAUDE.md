@@ -78,7 +78,8 @@ The job is to make them runnable and to say exactly how to run them.
 
 | Decision | Answer |
 | --- | --- |
-| Python (OI-10) | 3.12 only |
+| Python (OI-10) | 3.12 only. Colab's runtime is 3.13, so on Colab the project brings its own: uv creates a Python 3.12 environment from `uv.lock` in `.venv` inside the checkout, and the notebooks' install cell puts its `bin` folder first on the session's PATH, so every `!enos` line stays as it is. Decided by the owner on 5 December 2026; not built yet |
+| Python guard | `enos` refuses to run on any Python other than 3.12, for every command, with no override. Decided by the owner on 5 December 2026; not built yet |
 | PyTorch (OI-10) | Pinned to 2.10.0. A notebook installs the pin only when the Colab runtime's version differs |
 | Config format (OI-10) | TOML |
 | Dependency manager | uv, with `uv.lock` |
@@ -144,7 +145,12 @@ The job is to make them runnable and to say exactly how to run them.
 | Reclaiming storage | Deleted objects count against the quota until the history is squashed. `enos train` squashes after it releases the baton (`relay.compact_after_turn`); `enos relay compact` does it by hand. It is a capability beside the five storage operations, not a sixth |
 | One commit per checkpoint | Decided by the owner on 2 December 2026. `storage.Batched` (`put_files`, `delete_many`) is a second capability beside the five storage operations, and only the Hugging Face store has it. Publishing and retention use it where a store has it. See `docs/implementations/2026-12-02-relay-one-commit-per-checkpoint.md` |
 | SRS wording from piece 5 | The owner accepted all four additions on 2 December 2026: on the Hugging Face store a conditional put is per object and fails as a store failure after five minutes; a checkpoint is one commit; NFR-06 names the quota and the squash after every turn; NFR-07 says the client library reads `HF_TOKEN` and the project's code never handles a token |
-| Trusting the Hub's conditional write | Not until `check-store` has passed on the real repository. `relay.hub_conditional_write_atomic` is false, so every claim also reads back after 15 seconds |
+| T4s only | The owner said on 5 December 2026 that every member's account is like the owner's: free Colab runtimes on a T4, no compute units. The roadmap of 1 December is **not** changed: the owner takes the findings to an expert first. See `docs/implementations/2026-12-05-t4-only-replan.md` |
+| The flagship on a T4 | Decided after measuring. The G3 line stays; the depth, or the need for another card, is settled from a measurement on a T4. When that measurement is made is not decided. Decided by the owner on 5 December 2026 |
+| Mixed relay on one GPU type (FR-RLY-17) | Not required while the team has one GPU type. The owner's answer of 5 December 2026, given before the owner decided that the initial plan stands until an expert has been heard. On hold: not in the SRS or the gate-run guard, and not to be built until the owner says so again |
+| SRS wording from the store check | The owner accepted the sentence added to OI-2 on 5 December 2026: the check ran on the real repository twice, with the two upload speeds, and capacity against the quota after a squash is still to be measured |
+| Trusting the Hub's conditional write | Not until `check-store` has passed on the real repository. `relay.hub_conditional_write_atomic` is false, so every claim also reads back after 15 seconds. The check passed on 5 December 2026, and the owner decided the same day to keep the setting false, to be looked at again after the acceptance test on the real store |
+| First training on Colab | The G0 benchmark on a T4, because the owner's account offers no other GPU. A trial of the software only: the account is free and shows no usage rate, so the burn rate is a placeholder and the record's line is not committed to `registry/benchmark_log.jsonl`. Decided by the owner on 5 December 2026. It waits for the Python 3.12 environment on Colab |
 | `accept` checkpoint interval | 5 minutes, so the acceptance test uploads about 56 GiB and not 89 |
 | Local-folder backend | Two modes: one with an atomic conditional write, one without, as a shared mounted Drive behaves, so the read-back claim of FR-RLY-06 is tested |
 | Relay test in CI | A four-segment relay on a CPU in fp32 must be bit-identical to an uninterrupted run, and the five-seed comparison of the real test also runs, with the tiny model |
@@ -178,32 +184,90 @@ owner's review:
 4. The relay notebook and the written steps for the real acceptance test on
    Colab, including the mixed-GPU relay. **Built**, on the same branch; see
    `docs/implementations/2026-12-02-relay-notebooks-and-colab-steps.md`.
-   Nothing in it has been opened on Colab.
+   Of the notebooks, only `relay_acceptance.ipynb` has been opened on Colab,
+   and only its settings, install, token and check cells have run. No
+   training part of it, and nothing of `relay_turn.ipynb`, has run there.
 5. The Hugging Face backend, only after the local backend passes every relay
    test. **Built**, on the same branch; see
-   `docs/implementations/2026-12-02-relay-hugging-face-store.md`. It has run
-   only against a stand-in. No AI session may run it against the real
-   repository: the tests force the client library offline. An addition, one
-   commit per checkpoint, is **built** on the same branch; see
+   `docs/implementations/2026-12-02-relay-hugging-face-store.md`. The tests
+   run it only against a stand-in and force the client library offline. An AI
+   session has no token and must never hold one. An addition, one commit per
+   checkpoint, is **built** on the same branch; see
    `docs/implementations/2026-12-02-relay-one-commit-per-checkpoint.md`.
 
-All five pieces are built and reviewed. Milestone 4 is finished as far as an
-AI session can take it: the owner merges the pull request, and the team runs
-the store check, the rehearsal and the real acceptance test on Colab.
+All five pieces are built and reviewed, and the owner merged the pull request
+into `main`. What is left is the team's on Colab: the G0 benchmark, the
+rehearsal and the real acceptance test.
+
+**The store check ran on the real repository on 5 December 2026**, in the
+owner's Colab session with the owner's token; an AI session pressed run in
+the owner's browser and read the output. Every line passed. It is a store
+check, not a gate and not the acceptance test. See
+`docs/implementations/2026-12-05-store-check-on-colab.md`. What that first
+run on Colab showed:
+
+- A fresh Colab runtime is Python 3.13.16 with PyTorch 2.14.1+cu130. The
+  install script replaces PyTorch with the pin in about two minutes. It does
+  not refuse Python 3.13, because uv ignores an upper bound on the Python
+  version. So the project ran on a Python that no test covers.
+- The owner's Colab account offers only a T4. L4 and A100 are premium. The
+  `accept` config refuses a T4, because it is bf16 only.
+- The account is not subscribed and has zero compute units. Colab shows no
+  usage rate for it, and says the runtime may last up to 3 hours 10
+  minutes.
+- Colab's runtime dialog offers older runtime versions (2026.01, 2026.04,
+  2026.07, 2026.10). Which Python each has was not looked up.
+- Two samples of one 256 MB file: upload 53.2 and 50.4 MB per second,
+  download 29.6 and 80.3.
+- The check ran a second time with `--compact`, on the owner's word. The
+  owner's token may squash. The repository held none of the project's
+  objects, so that a squash keeps a checkpoint is still unshown. The store
+  held 0.60 GiB of deleted check files before the squash and the same
+  straight after; Hugging Face says the figure can take 36 hours to fall.
+- `relay.hub_conditional_write_atomic` is still false, by the owner's
+  decision.
+- Never use Colab's "Save in GitHub": it commits to `main`. One such commit,
+  `045ba79`, is there already and changed only the notebook's layout.
+- A Colab secret cannot be renamed. It must be created as `HF_TOKEN`.
+
+**What T4s only would mean** was worked out on 5 December 2026, as
+estimates; see `docs/implementations/2026-12-05-t4-only-replan.md`. In
+short: a T4 reports 15.64 GB and has no native bf16 (both seen on Colab).
+By the project's memory arithmetic G1 and G2 fit a T4 and the flagship at
+depth 24 does not, even at one sequence. The roadmap's 215 to 410 L4-hours
+become 400 to 1,148 T4-hours by published ratios. Free runtimes have no
+stated allowance, so the calendar cannot be computed. By reading the code,
+Muon's orthogonalisation would run in fp16 on a T4, on unscaled
+gradients; that is one of the questions for the expert. Nothing in
+`docs/ROADMAP.md`, `docs/SRS.md` or the configs was changed.
 
 Still to ask the owner, when it starts to block:
 
-- The report of `enos relay check-store` on the real repository, run by a
-  member on Colab. Until it has passed, `relay.hub_conditional_write_atomic`
-  stays false. Above all: whether two writers at once are refused, the upload
-  speed, and whether the 100 GB quota follows a squash quickly enough.
+- What the expert said, and then: the precision of runs on T4s (fp16 as
+  the run's precision was recommended), the burn rate of a free runtime
+  (zero, marked free, was recommended), and whether the order of work
+  changes. Until then every gate config except `bench` refuses a T4.
+
+- Until the Python 3.12 environment and the guard are built and tried on
+  Colab, no training run starts there. The owner decided how on 5 December
+  2026; see the table. It is a piece of its own, with its own review. The
+  OI-10 text in `docs/SRS.md` and the comment on `requires-python` in
+  `pyproject.toml`, which calls 3.12 the Colab runtime line, change in the
+  same commit as the code.
+- Whether a balance of compute units makes an L4 selectable. Google's
+  pricing page and the runtime dialog disagree. The `accept` config and
+  the acceptance test are written for L4 and A100 in bf16.
+- What the repository holds from 7 December 2026 on, when the 36 hours are
+  over: whether the 0.60 GiB was freed. It decides whether the 100 GB quota
+  follows a squash.
+- `relay.hub_conditional_write_atomic`, again, after the acceptance test on
+  the real store.
 - Whether the Hub's unpublished limit on commits is met. A turn makes five
-  commits per checkpoint, about 60 an hour in the acceptance test.
-- Whether a pass of `check-store` is enough to set
-  `relay.hub_conditional_write_atomic`. Its two-writer line is evidence, not
-  proof: see `docs/CHECKPOINT_STORE.md`.
-- What a fresh Colab runtime prints for `torch.__version__`. The 2.10.0 pin is
-  unconfirmed against today's Colab.
+  commits per checkpoint, about 60 an hour in the acceptance test. The check
+  made about twenty in 40 seconds and met none.
+- Two changes to `relay_acceptance.ipynb`: its check part should not need an
+  account label and a burn rate, and the upload progress bars bury the
+  report.
 - Whether the G0 notebook worked when a member ran it, and what the
   rehearsal of the acceptance test showed: tokens per second, memory, the
   GPU's name, whether the stop button stops cleanly, and whether the same
