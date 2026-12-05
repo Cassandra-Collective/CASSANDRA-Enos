@@ -177,6 +177,12 @@ The job is to make them runnable and to say exactly how to run them.
 | T4 smoke run | It also runs part A in fp16, with the smallest grid cell, all marked as a smoke run that never counts as a measurement and never causes a skip. An fp16 failure alone is recorded and does not hold the purchase |
 | Trainer hooks for the probe | Two additions to the one trainer, both off by default: an injectable token stream (seeded random tokens, or one fixed batch) that survives a restore, and an optional step timer that synchronises the GPU around forward-backward and around the optimizer step. No change to the model, the optimizer or a gate config |
 | G0 budget | If the run is on course to pass 8 compute units in total, stop and report. If the L4 or the A100 cannot be selected, stop; nothing else runs. The owner's task of 5 December 2026 |
+| G0 wording in the SRS | The owner accepted FR-BEN-06 to 11 and the G0 rows of the SRS and the roadmap as drafted, on 5 December 2026. The benchmark of FR-BEN-01 to 05 stays as a tool |
+| Part A not in order | On a paid card the probe stops before the grid. `--past-first-contact` runs the grid regardless, and is the owner's call. A smoke run records it and goes on. Decided by the owner on 5 December 2026, from three options |
+| The A100's session | The grid of four shapes, then `torch.compile` on depth 24 at 2,048 and depth 12 at 1,024. No Part A, no G1 or G2 rows and no checkpoint: those are measured once, on the L4. Decided by the owner on 5 December 2026, from four options |
+| The smoke run's last cell | One cell that cannot fit on any card (depth 24, context 2,048, micro-batch 32), so the out-of-memory path meets a real GPU before a unit is spent. Kept by the owner on 5 December 2026 |
+| What "does not fit" means | Only PyTorch's own out-of-memory error. Any other failure of a configuration is an error, is tried again by a rerun, and is never recorded as "does not fit". The engineer's, within the rules; see the probe's implementation document for the other defaults of that kind |
+| The reload check of Part A | Its status follows the loss on the same batch, forward only, bit for bit. The losses of two steps trained after the load are reported and do not decide it: a trained step on a GPU is not known to repeat bit for bit |
 
 ## Where the work stands
 
@@ -219,8 +225,15 @@ owner's review:
 
 All five pieces are built and reviewed, and the owner merged the pull request
 into `main`. What is left is on Colab, on the paying account: the shape
-probe, which is G0 since 5 December 2026 and is not built, the rehearsal
-and the real acceptance test.
+probe, which is G0 since 5 December 2026, the rehearsal and the real
+acceptance test.
+
+**The shape probe is built**, on the branch `g0-probe`, and waits for the
+owner's review; see `docs/implementations/2026-12-05-g0-shape-probe.md`.
+The run sheet is `docs/G0_PROBE.md` and the notebook is
+`notebooks/g0_probe.ipynb`. It ran on a CPU with tiny shapes only, which
+validates the harness (fields, resume, a simulated out-of-memory error)
+and no number about a GPU. Nothing of it has run on Colab.
 
 **The store check ran on the real repository on 5 December 2026**, in the
 owner's Colab session with the owner's token; an AI session pressed run in
@@ -272,28 +285,35 @@ and 450 to 970 compute units, both estimates), the list of every place
 in the roadmap, the SRS and the configs that is now stale, and the spec
 of the shape probe. The stale places are in three classes. **Class A,
 wording only, is applied** to `docs/ROADMAP.md` and `docs/SRS.md` with
-the owner's approval. **Classes B and C are not:** the G0 rows and FR-BEN
-still describe the old benchmark, NFR-04 still names the L4's 22.5 GB,
-and `configs/enos.toml` still has a context of 1,024. Each changes with
-its code or with the probe's result, and none without the owner's
-approval. `docs/RELAY_TURN.md`, `docs/RELAY_ACCEPTANCE.md`,
+the owner's approval. **Of class B, the G0 rows and FR-BEN are applied** (SRS-10 and SRS-11),
+with the probe's code and the owner's approval. **The rest of classes B
+and C is not:** NFR-04 still names the L4's 22.5 GB, and
+`configs/enos.toml` still has a context of 1,024. Each changes with the
+probe's result, and none without the owner's approval. `docs/RELAY_TURN.md`, `docs/RELAY_ACCEPTANCE.md`,
 `docs/G0_BENCHMARK.md` and the notebooks still speak of members and
 accounts. Every gate config except `bench` still refuses a T4, which is
 now intended.
 
 The order of work, set by the owner's answers of 5 December 2026: the
-Python 3.12 environment and the guard, **built** on the branch
-`g0-shape-probe` and waiting for review; the probe, built and reviewed,
-with its run sheet; the smoke run on a free T4; purchase step (a) and the
-check that the L4 and the A100 are selectable; G0 on the L4, then the
-reduced grid on the A100; the G0 report; the relay acceptance test and G1.
-**The probe is not built.** It starts after the owner's review of the
-environment piece.
+Python 3.12 environment and the guard, **built, reviewed and merged**; the
+probe with its run sheet, **built** on the branch `g0-probe` and waiting
+for review; the smoke run on a free T4; purchase step (a) and the check
+that the L4 and the A100 are selectable; G0 on the L4, then the reduced
+grid on the A100; the G0 report; the relay acceptance test and G1.
+
+**After the results file comes back**, three things are owed, and none can
+be written before: the G0 report (measured memory against the estimate at
+every point, the largest micro-batch for each depth, context and card,
+tokens per second and per unit on both cards, the optimizer's share of a
+step by depth, and projected hours and units for G1, G2 and G3 with the
+token budget shown as an estimate); options, not decisions, on the context
+of Enos, the card for G3, the micro-batch of each gate and the effective
+batch of 32; and the list of what G0 did not measure. Every number carries
+its label (measured, estimate, plan, third party) and, when measured, the
+card, the PyTorch version and the date.
 
 Still to ask the owner, when it starts to block:
 
-- The FR-BEN rewrite in the SRS (class B, SRS-10 and SRS-11): it goes in
-  with the probe's code, and the owner sees the wording first.
 - From the decisions of 5 December 2026: L4 or A100 for G3, from the
   probe's tokens per unit; and whether the store can hold two flagship
   checkpoints of 8.46 GB each.
@@ -304,8 +324,7 @@ Still to ask the owner, when it starts to block:
   at depth 24.
 
 - Until the Python 3.12 environment and the guard have been tried on
-  Colab, no training run starts there. Both are built, on the branch
-  `g0-shape-probe`, and wait for the owner's review; see
+  Colab, no training run starts there. Both are built and merged; see
   `docs/implementations/2026-12-05-python-312-on-colab.md`.
   The first trial on Colab is the free T4 smoke run. What it has to show:
   that uv fetches a Python 3.12 there, that the lock's PyTorch sees the
@@ -332,6 +351,14 @@ Still to ask the owner, when it starts to block:
 
 Notes for whoever builds it:
 
+- The probe's parent (`probe/harness.py`) must never import PyTorch or
+  touch the GPU, and `enos probe` must never initialise CUDA: each configuration is measured by a child that meets an
+  empty card. `probe/plan.py` imports no PyTorch either. A change to the
+  grid, its order or a session's contents is a change to `build_plan` and
+  to nothing else.
+- A line of the probe's results file is written to local disk before the
+  store is asked, and a session id holds random characters. Both came from
+  failures: do not undo either.
 - `run_turn` in `relay/turn.py` is the whole turn, and `enos train` only
   parses arguments for it. A notebook should call the command, not rebuild
   the steps.
@@ -386,12 +413,12 @@ change the pin, edit both groups in `pyproject.toml`, run `uv lock`, and update
 ## Layout
 
 ```
-docs/                 ROADMAP, SRS, diagrams, TRACEABILITY, G0_BENCHMARK, RELAY_TURN,
+docs/                 ROADMAP, SRS, diagrams, TRACEABILITY, G0_PROBE, G0_BENCHMARK, RELAY_TURN,
                       RELAY_ACCEPTANCE, CHECKPOINT_STORE
 docs/implementations/ one document per reviewed piece of work, and its template
 configs/              named configs: tiny (tests), bench (the benchmark), accept (the relay
                       acceptance test), g1, g2, enos (provisional)
-notebooks/            g0_benchmark, relay_turn, relay_acceptance; committed without outputs
+notebooks/            g0_probe, g0_benchmark, relay_turn, relay_acceptance; committed without outputs
 registry/             benchmark_log.jsonl, the shared benchmark log; relay_acceptance/,
                       the acceptance records the gate-run guard reads
 data/synthetic-english/  the small generated corpus that tests train on
@@ -411,6 +438,9 @@ src/cassandra_enos/
                       to Hugging Face) and the store check
   eval/               validation loss, pass lines, result records, evaluating a run
   bench.py            the benchmark: a batch-size sweep driving the trainer
+  probe/              gate G0, the shape probe: plan (what runs, as data), worker (one
+                      task in one process), results (the file in the store), harness
+                      (one session, its budgets and its resume)
   accounts.py         account labels; an email address is refused
   pyguard.py, entry.py  the Python 3.12 guard, and where the `enos` command starts
   device.py, provenance.py, clock.py, metrics.py, cli.py

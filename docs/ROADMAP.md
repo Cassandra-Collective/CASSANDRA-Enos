@@ -40,7 +40,7 @@ Cassandra Enos passes five gates, and the first four use public definitions so a
 
 | Gate | Definition | Record on 8×H100 | L4 estimate |
 | --- | --- | --- | --- |
-| G0 Benchmark | Tokens per compute unit on T4, L4 and A100, with our own model | none | about 1 h per member |
+| G0 Shape probe | A first contact with a GPU, then what fits, how fast, and what a step costs, on the L4 and the A100, with our own model | none | about 1 h on the L4 and 20 min on the A100 |
 | G1 GPT-2 Small line (124M) | Validation loss ≤ 3.28 on FineWeb ([modded-nanogpt](https://github.com/KellerJordan/modded-nanogpt)) | 0.67 min | 3–6 h |
 | G2 GPT-2 Medium line (350M) | Validation loss ≤ 2.92 on FineWeb ([modded-nanogpt](https://github.com/KellerJordan/modded-nanogpt)) | 17.4 min | 30–50 h |
 | G3 GPT-2 XL line (1.5B) | CORE > 0.2565 ([nanochat](https://github.com/karpathy/nanochat) time-to-GPT-2) | 1.65 h | 180–350 h |
@@ -54,7 +54,7 @@ Only the model that passes G3 and G4 is named and released. The G1 and G2 runs a
 
 The work runs in eight steps and comes to roughly 265–500 L4-hours. Every hour figure is an estimate.
 
-1. G0. Each member confirms their compute units, then benchmarks T4, L4 and A100 with the dense baseline. About 1 h each.
+1. G0. The paying account buys the first pack and checks that the L4 and the A100 can be selected. Then the shape probe: a first contact with the dense baseline, and a grid of model shapes on random tokens. About 1 h on the L4 and 20 min on the A100.
 2. Port the dense baseline and the evaluation scripts, then pass the relay acceptance test. About 5–10 h.
 3. G1. 3–6 h.
 4. Ablations in dependency order: data and tokenizer, context length and batch size, public tricks, hashed n-gram table. 35–53 h.
@@ -188,7 +188,7 @@ Four things are deliberately left out of this model. Reinforcement learning was 
 
 ## Open questions
 
-Eight questions are open and one is settled. None blocks the first benchmark.
+Eight questions are open and one is settled. None blocks G0.
 
 - [ ] The paying account's real compute units and burn rate per GPU type, read after the first purchase
 - [x] Checkpoint store: a private Hugging Face repository, decided on 1 December 2026. Not yet built or tried

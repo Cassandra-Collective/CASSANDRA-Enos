@@ -4,7 +4,16 @@ from cassandra_enos.data.fetch import ChecksumMismatchError, FetchError, fetch_s
 from cassandra_enos.data.manifest import Manifest, ManifestError, ShardEntry, load_manifest
 from cassandra_enos.data.shards import ShardFormatError, open_token_shard, tokenise_shard
 from cassandra_enos.data.store import ShardStore
-from cassandra_enos.data.stream import Batch, Cursor, DataError, SequenceStream, ValidationSet
+from cassandra_enos.data.stream import (
+    Batch,
+    Cursor,
+    DataError,
+    SequenceStream,
+    StreamFactory,
+    TokenStream,
+    ValidationSet,
+)
+from cassandra_enos.data.synthetic import FixedBatchStream, RandomTokenStream
 
 __all__ = [
     "Batch",
@@ -12,12 +21,16 @@ __all__ = [
     "Cursor",
     "DataError",
     "FetchError",
+    "FixedBatchStream",
     "Manifest",
     "ManifestError",
+    "RandomTokenStream",
     "SequenceStream",
     "ShardEntry",
     "ShardFormatError",
     "ShardStore",
+    "StreamFactory",
+    "TokenStream",
     "ValidationSet",
     "fetch_shard",
     "load_manifest",

@@ -32,14 +32,14 @@ class DatasetMismatchError(ConfigError):
 
 
 @dataclass(frozen=True)
-class RunSetup:
+class TrainerSetup:
+    """What the trainer needs, whatever the tokens come from."""
+
     config: Config
     seed: int
     device: DeviceInfo
     # The precision this segment computes in on this device.
     precision: Precision
-    tokenizer: Tokenizer
-    store: ShardStore
     code: CodeState
     # True when the run started although the code had uncommitted changes.
     dirty_override: bool
@@ -47,6 +47,14 @@ class RunSetup:
     memory_override: bool
     parameters: ParameterCount
     memory: MemoryEstimate
+
+
+@dataclass(frozen=True)
+class RunSetup(TrainerSetup):
+    """The setup of a run: a checked tokenizer and dataset as well."""
+
+    tokenizer: Tokenizer
+    store: ShardStore
 
 
 def resolve_manifest_path(config: Config) -> Path:
@@ -98,6 +106,50 @@ def prepare_run(
         precision=precision,
         tokenizer=tokenizer,
         store=ShardStore(manifest, tokenizer, cache_dir, evict=not keep_shards),
+        code=code,
+        dirty_override=dirty_override,
+        memory_override=memory_override,
+        parameters=parameters,
+        memory=memory,
+    )
+
+
+def prepare_synthetic(
+    config: Config,
+    *,
+    seed: int,
+    device: DeviceInfo | None = None,
+    code: CodeState | None = None,
+    allow_dirty: bool = False,
+) -> TrainerSetup:
+    """The setup of a shape-probe cell: a model shape and no dataset (FR-BEN).
+
+    This is not the setup of a run. The config may be provisional, and it
+    names no tokenizer and no dataset that exists: the caller gives the
+    trainer a token stream of its own. Nothing made from it can be published
+    as a run's checkpoint under a gate, because ``prepare_run`` still refuses
+    the same config.
+
+    The precision check and the uncommitted-code check are the run's own. The
+    memory estimate is computed and never refuses: the probe exists to test
+    that estimate, so ``memory_override`` says whether it was exceeded.
+    """
+    device = device or detect_device()
+    precision = resolve_precision(
+        cast(Precision, config.train.precision),
+        device,
+        allow_mixed=config.train.allow_mixed_precision,
+    )
+    parameters = count_parameters(config.model, config.tokenizer.vocab_size)
+    memory = estimate_training_memory(config, precision)
+    memory_override = check_memory(memory, device, allow_overrun=True)
+    code = code or read_code_state()
+    dirty_override = require_clean(code, allow_dirty=allow_dirty)
+    return TrainerSetup(
+        config=config,
+        seed=seed,
+        device=device,
+        precision=precision,
         code=code,
         dirty_override=dirty_override,
         memory_override=memory_override,

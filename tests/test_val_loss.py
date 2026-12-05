@@ -10,6 +10,7 @@ from cassandra_enos.eval import (
     build_result_record,
     validation_loss,
 )
+from cassandra_enos.run import RunSetup
 from cassandra_enos.trainer import SegmentBudget, Trainer
 
 from .conftest import TrainerFactory
@@ -21,6 +22,12 @@ def trained(make_trainer: TrainerFactory, tiny_config: Config) -> Trainer:
     trainer: Trainer = make_trainer(config)
     trainer.train(SegmentBudget(max_steps=6))
     return trainer
+
+
+def run_setup(trainer: Trainer) -> RunSetup:
+    """The trainer's setup, which for a run always holds its tokenizer and dataset."""
+    assert isinstance(trainer.setup, RunSetup)
+    return trainer.setup
 
 
 # Validation loss (FR-EVL-01, FR-EVL-07)
@@ -44,7 +51,7 @@ def test_validation_loss_is_the_mean_cross_entropy_over_the_fixed_split(trained:
 
     assert result.tokens == count == 2048
     assert result.loss == pytest.approx(total / count, rel=1e-5)
-    assert result.split_checksum == trained.setup.store.manifest.val_split_checksum()
+    assert result.split_checksum == run_setup(trained).store.manifest.val_split_checksum()
 
 
 def test_validation_gives_the_same_number_every_time_and_for_any_batch_size(
@@ -109,12 +116,12 @@ def test_a_record_built_from_a_real_tiny_run(trained: Trainer) -> None:
         seeds=(trained.setup.seed,),
         code_commit=snapshot.state["code_commit"],
         config_hash=snapshot.state["config_hash"],
-        tokenizer_hash=trained.setup.tokenizer.vocab_hash,
+        tokenizer_hash=run_setup(trained).tokenizer.vocab_hash,
         not_tested=("Run on a CPU with a tiny model; nothing was measured on a GPU",),
         created_at=trained.clock.now(),
         val_split_checksum=result.split_checksum,
         val_tokens=result.tokens,
     )
     assert record.l4_hours == 0.0
-    assert record.val_split_checksum == trained.setup.store.manifest.val_split_checksum()
+    assert record.val_split_checksum == run_setup(trained).store.manifest.val_split_checksum()
     assert ResultRecord.from_json(record.to_json()) == record
