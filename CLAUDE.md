@@ -228,12 +228,17 @@ into `main`. What is left is on Colab, on the paying account: the shape
 probe, which is G0 since 5 December 2026, the rehearsal and the real
 acceptance test.
 
-**The shape probe is built**, on the branch `g0-probe`, and waits for the
-owner's review; see `docs/implementations/2026-12-05-g0-shape-probe.md`.
-The run sheet is `docs/G0_PROBE.md` and the notebook is
-`notebooks/g0_probe.ipynb`. It ran on a CPU with tiny shapes only, which
-validates the harness (fields, resume, a simulated out-of-memory error)
-and no number about a GPU. Nothing of it has run on Colab.
+**The shape probe is built, and the owner merged its pull request into
+`main`** on 5 December 2026; see
+`docs/implementations/2026-12-05-g0-shape-probe.md`. The run sheet is
+`docs/G0_PROBE.md` and the notebook is `notebooks/g0_probe.ipynb`. It ran
+on a CPU with tiny shapes only, on a Windows laptop and then on Linux in
+the pull request's CI: 832 passed in 2 minutes 21 seconds
+(measured once, GitHub's ubuntu-24.04 runner, Python 3.12.3, PyTorch
+2.10.0+cpu, 5 December 2026). That validates the harness (fields,
+resume, a simulated out-of-memory error) and no number about a GPU.
+Nothing of it has run on Colab. The next step is the owner's: the smoke
+run on a free T4, step 1 of the run sheet.
 
 **The store check ran on the real repository on 5 December 2026**, in the
 owner's Colab session with the owner's token; an AI session pressed run in
@@ -296,8 +301,8 @@ now intended.
 
 The order of work, set by the owner's answers of 5 December 2026: the
 Python 3.12 environment and the guard, **built, reviewed and merged**; the
-probe with its run sheet, **built** on the branch `g0-probe` and waiting
-for review; the smoke run on a free T4; purchase step (a) and the check
+probe with its run sheet, **built, reviewed and merged**; the smoke run
+on a free T4, **next**; purchase step (a) and the check
 that the L4 and the A100 are selectable; G0 on the L4, then the reduced
 grid on the A100; the G0 report; the relay acceptance test and G1.
 

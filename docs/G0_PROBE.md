@@ -5,11 +5,13 @@ replace estimates with measurements before any training run: what fits on the
 card, how fast each shape trains, and how a step's time divides between the
 model and the optimizer.
 
-**Nothing in this sheet has been run on Colab, and nothing of the probe has
-run on Linux yet.** The probe was built and tested on a Windows laptop's CPU
-with tiny shapes; the pull request's CI is its first run on Linux, and the
-smoke run should wait for it. That validates the harness only: its fields,
-its resume, and its out-of-memory path with a simulated error. It validates no
+**Nothing in this sheet has been run on Colab.** The probe was built and
+tested on a Windows laptop's CPU with tiny shapes, and then ran on Linux in
+the pull request's CI, again on a CPU with tiny shapes: 832 passed in
+2 minutes 21 seconds (measured once, GitHub's ubuntu-24.04 runner, Python
+3.12.3, PyTorch 2.10.0+cpu, 5 December 2026). That validates the harness
+only: its fields, its resume, and its out-of-memory path with a simulated
+error. It validates no
 number about a GPU. Every time and every unit figure below is an estimate or
 a plan, and says so. The first run on a GPU is yours. If a step fails, the
 cell's printed output is what to send back.
@@ -86,9 +88,8 @@ unit rates are third-party figures from the decision record of 5 December
 
 ### Step 0: the code
 
-The notebook checks out `REVISION`, which is `main`. Until the probe's branch
-is merged, set `REVISION = "g0-probe"` in the settings cell; the branch must
-be pushed first.
+The notebook checks out `REVISION`, which is `main`. The probe is on `main`
+since 5 December 2026, so the setting stays as it is.
 
 ### Step 1: the smoke run on a free T4
 

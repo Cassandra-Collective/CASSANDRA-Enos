@@ -270,10 +270,13 @@ What the tests show, all on a CPU:
 
 **Not verified.**
 
-- Anything on Linux. Every run so far was on Windows. Colab is Linux, and
+- Anything on Colab's Linux. Every run by the engineer was on Windows.
   `worker.environment` has lines that only Linux runs (`os.sysconf`,
-  `/proc/uptime`). CI on the pull request is the first Linux run, and it
-  runs the whole command with real child processes.
+  `/proc/uptime`). CI on the pull request was the first Linux run, and it
+  runs the whole command with real child processes: 832 passed in
+  2 minutes 21 seconds (measured once, GitHub's ubuntu-24.04 runner,
+  Python 3.12.3, PyTorch 2.10.0+cpu, 5 December 2026). That is a CPU on
+  GitHub's runner, not a Colab runtime and not a GPU.
 - The split of a step between forward-backward and the optimizer, at any
   resolution that matters. The step timer reads the project's clock, which
   is `time.monotonic`. On Windows with Python 3.12 that clock moves in
