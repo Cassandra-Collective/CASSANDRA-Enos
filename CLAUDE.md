@@ -293,7 +293,7 @@ measured, once each, on an NVIDIA L4 in bf16, PyTorch 2.10.0+cu128, commit
   4 and 8 (12,863 and 12,814). Depth 12: 8 and 16 (22,047 and 21,991).
   The G1 shape: 8 (13.23 GiB, 18,619). The G2 shape: 8 (19.12 GiB,
   11,161).
-- The memory estimate against the measured peak, over the 40 plain cells
+- The memory estimate against the measured peak, over the 37 plain cells
   that fit: from 5.2% below to 0.9% above. It is low for the deep shapes.
 - The optimizer's share of a step: 3% to 11%, highest at depth 24 and
   context 1,024.
