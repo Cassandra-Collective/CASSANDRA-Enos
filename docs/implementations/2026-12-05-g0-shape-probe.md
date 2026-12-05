@@ -1,9 +1,9 @@
 # Gate G0: the shape probe
 
 5 December 2026 · FR-BEN-06 to FR-BEN-11, with FR-TRN-01 and FR-TRN-03 for
-the trainer's two hooks · commit `922a2e1` (the hooks) and the three that
-follow it on the branch `g0-probe` (the probe; the notebook and the run sheet;
-this document)
+the trainer's two hooks · commit `922a2e1` (the hooks) and those that follow
+it on the branch `g0-probe` (the probe; the notebook and the run sheet; this
+document and a note added to it)
 
 **Everything here ran on a CPU with tiny shapes.** That validates the harness
 only: its fields, its resume and its out-of-memory path, with a simulated
