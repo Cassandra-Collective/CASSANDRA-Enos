@@ -18,7 +18,8 @@ send back.
 
 1. **After connecting, read the GPU's memory in the Resources panel before
    *Run all*.** Colab once connected an L4 (22.5 GB) when the A100 (40 GB)
-   was the saved type.
+   was the saved type. Whether it fell back by itself or after a prompt
+   is not known. If Colab offers another card, decline it and stop.
 2. **After every session, open *Runtime → Manage sessions* and see that it
    says "No active sessions".** Changing the runtime type did not end the
    L4 session, and it went on charging until it was ended there by hand.
