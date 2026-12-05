@@ -276,7 +276,11 @@ answered Colab's dialogs. The results file is in the store at
 `probe/g0/results.jsonl` (61 lines: 5 from the T4, 56 from the L4) and the
 owner holds a copy. It is not committed. Everything in this list is
 measured, once each, on an NVIDIA L4 in bf16, PyTorch 2.10.0+cu128, commit
-`53fdceb`, unless it says otherwise. **The G0 report is not written yet.**
+`53fdceb`, unless it says otherwise. **The G0 report is written, from the
+L4 alone,** by the owner's choice of 5 December 2026:
+`docs/implementations/2026-12-05-g0-report.md`. It has every figure with
+its label, the options on the four open choices, and the list of what G0
+did not measure. It waits for the owner's review.
 
 - Purchase step (a) answered its question: with 100 units and no
   subscription the L4 connects. Colab shows its usage rate as about 2.73
@@ -309,8 +313,8 @@ Colab did not give one on 5 December 2026: the first try stayed on
 "Allocating runtime" for about eight minutes, and the second, after a
 reload, connected after about five minutes to an L4 (22.5 GB) although the
 A100 was the saved type. That L4 was ended without running anything. The
-balance is 97.9 units, so 1.95 are gone since the purchase. Two things to
-know for the next session on Colab:
+balance is 97.9 units, so 1.95 are gone since the first reading of 99.85.
+Two things to know for the next session on Colab:
 
 - Changing the runtime type did not end the L4 session. It went on
   charging until it was ended by hand under *Runtime → Manage sessions*.
@@ -318,8 +322,22 @@ know for the next session on Colab:
 - Before *Run all*, read the GPU's memory in the Resources panel. The card
   Colab connects is not always the one that was chosen.
 
-The next step is the owner's choice: try the A100 again, or have the G0
-report written from the L4 alone.
+**What the L4 session changes, for whoever plans next.** All four are in
+the report, and none is acted on:
+
+- The L4's rate is 2.73 units an hour, so A-1, C-2, the roadmap's unit
+  budget and the purchase order's arithmetic are stale. At 2.73 the
+  roadmap's 265 to 500 L4-hours are 723 to 1,365 units (estimate), and
+  the first pack holds 37 L4-hours, not 52 to 59.
+- G3 on an L4, from the decision record's token budget and the measured
+  speed, is 364 to 502 hours plain or 284 to 391 with `torch.compile`
+  (estimates), against a plan of 180 to 350.
+- The memory estimate is about 4% low for deep shapes and said "fits" for
+  two depth-24 configurations that ran out of memory. One is
+  `configs/enos.toml` as it stands: context 1,024 with micro-batch 4.
+  Neither the config nor the check of FR-MOD-09 was changed.
+- An A100 is needed before any gate run, not only for G0: FR-RLY-17 and
+  the gate-run guard require a relay across an L4 and an A100.
 
 **The store check ran on the real repository on 5 December 2026**, in the
 owner's Colab session with the owner's token; an AI session pressed run in
@@ -400,6 +418,13 @@ card, the PyTorch version and the date.
 
 Still to ask the owner, when it starts to block:
 
+- From the G0 report of 5 December 2026, in the order they block:
+  whether an A100 can be had at all, since the mixed-GPU relay of
+  FR-RLY-17 stands before G1; whether to try the A100 again for G0 or to
+  close G0 without it; the budget and the purchase order at 2.73 units an
+  hour; the Enos config's context and micro-batch (CFG-1, NFR-04), and
+  whether the memory check gets a margin; whether gate runs use
+  `torch.compile`; and G3's hours against its plan.
 - From the decisions of 5 December 2026: L4 or A100 for G3, from the
   probe's tokens per unit; and whether the store can hold two flagship
   checkpoints of 8.46 GB each.

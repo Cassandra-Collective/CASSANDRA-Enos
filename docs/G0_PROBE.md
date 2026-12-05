@@ -5,16 +5,25 @@ replace estimates with measurements before any training run: what fits on the
 card, how fast each shape trains, and how a step's time divides between the
 model and the optimizer.
 
-**Nothing in this sheet has been run on Colab.** The probe was built and
-tested on a Windows laptop's CPU with tiny shapes, and then ran on Linux in
-the pull request's CI, again on a CPU with tiny shapes: 832 passed in
-2 minutes 21 seconds (measured once, GitHub's ubuntu-24.04 runner, Python
-3.12.3, PyTorch 2.10.0+cpu, 5 December 2026). That validates the harness
-only: its fields, its resume, and its out-of-memory path with a simulated
-error. It validates no
-number about a GPU. Every time and every unit figure below is an estimate or
-a plan, and says so. The first run on a GPU is yours. If a step fails, the
-cell's printed output is what to send back.
+**Steps 1 to 3 ran on Colab on 5 December 2026,** in the owner's session:
+the smoke run on a free T4, the purchase, and the full plan on an L4, with
+no error. **Step 4, the A100, has not run:** Colab gave no A100 in two
+tries. What was measured is in
+[the G0 report](implementations/2026-12-05-g0-report.md). The times and
+units below are still the estimates made before that run, except where a
+line says measured. If a step fails, the cell's printed output is what to
+send back.
+
+**Three things that first run taught. Do them in every session.**
+
+1. **After connecting, read the GPU's memory in the Resources panel before
+   *Run all*.** Colab once connected an L4 (22.5 GB) when the A100 (40 GB)
+   was the saved type.
+2. **After every session, open *Runtime → Manage sessions* and see that it
+   says "No active sessions".** Changing the runtime type did not end the
+   L4 session, and it went on charging until it was ended there by hand.
+3. **After editing the settings cell, read the whole cell again.** An edit
+   by keystrokes once left it garbled.
 
 The notebook is `notebooks/g0_probe.ipynb`. One cell runs everything, with one
 command, `enos probe`.
@@ -74,7 +83,11 @@ the two. **Colab's balance is the real figure.**
 
 Times and units are estimates. No GPU speed is known before this runs. The
 unit rates are third-party figures from the decision record of 5 December
-2026: 1.7 to 1.94 units an hour for an L4, 5.3 to 7 for an A100.
+2026: 1.7 to 1.94 units an hour for an L4, 5.3 to 7 for an A100. **The L4's
+rate on the owner's account was about 2.73 units an hour** (measured: read
+from Colab's Resources panel, 5 December 2026), and its session cost 1.80
+units by the balance, for 33.7 minutes in the command. The A100's rate has
+not been read.
 
 | Step | What | Expected time | Expected units |
 | --- | --- | --- | --- |
