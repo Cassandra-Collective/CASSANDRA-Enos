@@ -237,8 +237,40 @@ the pull request's CI: 832 passed in 2 minutes 21 seconds
 (measured once, GitHub's ubuntu-24.04 runner, Python 3.12.3, PyTorch
 2.10.0+cpu, 5 December 2026). That validates the harness (fields,
 resume, a simulated out-of-memory error) and no number about a GPU.
-Nothing of it has run on Colab. The next step is the owner's: the smoke
-run on a free T4, step 1 of the run sheet.
+
+**The smoke run ran on a free T4 on 5 December 2026**, in the owner's Colab
+session; an AI session set the notebook's two values and pressed run in
+the app's browser, the owner answered Colab's dialogs, and the results
+file came back. It is a trial of the software: by the probe's own rule
+none of its lines is a measurement, and nothing below is a figure about an
+L4 or an A100. Everything in this list was seen once, on a Tesla T4 in
+fp16, with PyTorch 2.10.0+cu128, at commit `53fdceb`:
+
+- The install works on Colab. The runtime's Python is 3.13.16; uv built
+  the environment on a CPython 3.12.3 the runtime already has at
+  `/usr/bin/python3.12`, so it fetched none. 49 packages were prepared in
+  1 minute 20 seconds. The lock's PyTorch saw the GPU, and the PATH lines
+  made `!enos` run from `.venv`.
+- Part A was in order: the loss fell from 10.83 to 0.051 in 50 steps, the
+  checkpoint of the depth-12 `bench` model was 2.79 GiB and took 62.4
+  seconds to save to Colab's disk, and the loss on the same batch after a
+  load in a new process was identical bit for bit. The first trained step
+  after the load differed by 2.0e-6, which is why the status does not
+  follow it.
+- The one real cell (depth 12, context 1,024, micro-batch 1) fitted: 4.33
+  GB peak allocated against the project's estimate of 4.31 GB, 9,877
+  tokens per second, the optimizer 5.3% of a step.
+- The cell that cannot fit ended in PyTorch's own out-of-memory error,
+  was recorded as `does_not_fit`, and the session went on.
+- The store took all five lines; the command ran 3.9 minutes with no
+  error.
+- A T4 line says `precision: bf16`, the plan's, beside
+  `segment_precision: fp16`, what was computed. Read the second.
+- The runtime dialog showed the L4, the A100 and a G4 as radio buttons
+  that were not greyed out, before any unit was bought. Whether one
+  connects is still purchase step (a)'s to show.
+
+The next step is the owner's: purchase step (a), step 2 of the run sheet.
 
 **The store check ran on the real repository on 5 December 2026**, in the
 owner's Colab session with the owner's token; an AI session pressed run in
@@ -302,7 +334,7 @@ now intended.
 The order of work, set by the owner's answers of 5 December 2026: the
 Python 3.12 environment and the guard, **built, reviewed and merged**; the
 probe with its run sheet, **built, reviewed and merged**; the smoke run
-on a free T4, **next**; purchase step (a) and the check
+on a free T4, **done**; purchase step (a), **next**, and the check
 that the L4 and the A100 are selectable; G0 on the L4, then the reduced
 grid on the A100; the G0 report; the relay acceptance test and G1.
 
@@ -331,10 +363,9 @@ Still to ask the owner, when it starts to block:
 - Until the Python 3.12 environment and the guard have been tried on
   Colab, no training run starts there. Both are built and merged; see
   `docs/implementations/2026-12-05-python-312-on-colab.md`.
-  The first trial on Colab is the free T4 smoke run. What it has to show:
-  that uv fetches a Python 3.12 there, that the lock's PyTorch sees the
-  GPU, that the PATH lines make `!enos` run from `.venv`, and how long the
-  install takes.
+  The free T4 smoke run of 5 December 2026 was that trial, and it passed:
+  see the smoke run's paragraph above. The guard's refusal on another
+  Python was not exercised there.
 - Whether a balance of compute units makes an L4 selectable. Google's
   pricing page and the runtime dialog disagree. Purchase step (a) is the
   test. The `accept` config and the acceptance test are written for L4
