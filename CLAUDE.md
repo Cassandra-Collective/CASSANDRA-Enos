@@ -459,16 +459,21 @@ on a free T4, **done**; purchase step (a), **done**, and the check
 that the L4 and the A100 are selectable; G0 on the L4, then the reduced
 grid on the A100; the G0 report; the relay acceptance test and G1.
 
-**The piece "unblock the relay test" is built**, on the branch
-`unblock-relay-test`, and waits for the owner's review; see
+**The piece "unblock the relay test" is built, and the owner merged its
+pull request into `main`** on 5 December 2026; see
 `docs/implementations/2026-12-05-unblock-the-relay-test.md`. It is the
 owner's decisions of 5 December 2026 after the expert's answer: the
 memory check's factor of 1.15, the Enos config at context 2,048, the
 mixed-GPU relay dropped as a condition, compiled runs judged by the
 acceptance test and guarded at every compiled gate segment, and a card
-check in the notebooks. It ran on a CPU only. Next, on Colab, by the
-owner: the rehearsal and then the relay acceptance test, on L4s, by
-`docs/RELAY_ACCEPTANCE.md`; then G1's preparation.
+check in the notebooks. It ran on a CPU only: on a Windows laptop, and on
+Linux in the pull request's CI, where 863 passed and none skipped in
+1 minute 56 seconds (measured once, GitHub's ubuntu-24.04 runner, Python
+3.12.3, PyTorch 2.10.0+cpu, 5 December 2026). The two tests that
+really compile a model ran there for the first time. Nothing of the piece
+has run on a GPU. Next, on Colab, by the owner: the rehearsal and then the
+relay acceptance test, on L4s, by `docs/RELAY_ACCEPTANCE.md`; then G1's
+preparation.
 
 **After the results file comes back**, three things are owed, and none can
 be written before: the G0 report (measured memory against the estimate at

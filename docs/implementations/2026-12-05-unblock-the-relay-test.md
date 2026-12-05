@@ -256,14 +256,17 @@ a model and need a C++ compiler that is not on this laptop's path.
   run resumed from a checkpoint.
 - A really compiled segment, on this laptop: it has no C++ compiler on its
   path. `tests/test_turn.py::test_a_compiled_segment_trains_and_the_next_resumes_from_its_checkpoint`
-  compiles for real and is skipped here; CI on Linux is its first run. The
-  path a compiled segment takes through the turn, the run log and the
-  comparison is tested on every platform with the model standing in for
-  its compiled form.
+  compiles for real and is skipped here. It first ran, and passed, in the
+  pull request's CI on Linux, on a CPU with the tiny model. The path a
+  compiled segment takes through the turn, the run log and the comparison
+  is tested on every platform with the model standing in for its compiled
+  form.
 - A compiled *gate* segment that is allowed. The refusal is tested at both
   places, and the allowing verdict at the guard, on a committed record.
-- Anything on Linux. The pull request's CI is the first run of this piece
-  there.
+- Anything on Colab's Linux. The pull request's CI was the first run of this
+  piece on Linux: 863 passed and none skipped in 1 minute 56 seconds (measured once, GitHub's
+  ubuntu-24.04 runner, Python 3.12.3, PyTorch 2.10.0+cpu, 5 December 2026).
+  That is a CPU on GitHub's runner, not a Colab runtime and not a GPU.
 - Whether a compiled run really lands within the tolerance. That is what
   the acceptance test on Colab is for.
 - That 1.15 is enough with validation running beside training, which was
