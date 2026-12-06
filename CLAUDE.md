@@ -194,6 +194,12 @@ The job is to make them runnable and to say exactly how to run them.
 | SRS wording of the piece "unblock the relay test" | The owner accepted FR-MOD-09, NFR-04 and FR-RLY-16 to 18 as drafted, on 5 December 2026. FR-RLY-17 keeps its ID and is now optional, a "should" |
 | The card check | In the first cell of each notebook, before the install, with `nvidia-smi`. Not in the commands. Decided by the owner on 5 December 2026, from three options |
 | After the rehearsal's first try | Settle the acceptance test's design first: no paid session until the owner has decided what the test compares. The engineer drafts the options with their costs, as a brief that can also go to the expert. Decided by the owner on 6 December 2026, from three options (the others: a short session for the relay's mechanics, and a full rehearsal again). The brief is `docs/implementations/2026-12-06-acceptance-test-design-brief.md` |
+| The acceptance test's pass rule | Exact checks at each hand-over, as the expert advised: the loaded state equals the saved state, the loss on a fixed batch is identical before the save and after the load, and the first steps after a resume agree with the same steps continued, within a bound the test measures. With them: tests that break a resume on purpose and show each check catches it; the state hash and the fixed-batch loss kept on in real runs; and a CPU relay long enough to wrap the data. Final losses are reported and not judged. One departure from the expert: in real runs the fixed-batch loss warns and is recorded, and does not refuse, until it has been measured across two machines. The new words of FR-RLY-16, FR-RLY-18, NFR-01 and NFR-02 are drafted for the owner's acceptance. Until the compile rule of the row after next is built, a compiled gate segment stays refused. Decided by the owner on 6 December 2026, from three options. **Not built** |
+| A trial of deterministic mode | First, as a small piece of its own with its own review: one setting in the trainer, off by default, tested on a CPU; then two short L4 sessions, about 1.5 units (estimate). The first shows whether a run repeats bit for bit on one machine and after a resume; the second, on another machine, whether that holds across sessions, and it measures the fixed-batch loss across machines in normal mode. The owner is told the minute each session finishes and how to end it. Decided by the owner on 6 December 2026, from three options. **Not built** |
+| `torch.compile` for gate runs, the rule that replaces the compiled runs | A comparison of the plain and the compiled loss, and of the gradients tensor by tensor, on one set of weights and one batch, at the start and at a trained checkpoint. Its bound is measured on an L4 first. It replaces the compiled run and the compiled relay in the acceptance record, and the guard stays at every compiled gate segment. G1 is not relied on as the test, which departs from the expert. This withdraws the judging rule of the row "`torch.compile` for gate runs" above. Decided by the owner on 6 December 2026, from three options. **Not built** |
+| The trial's plan | A new plan of the shape probe, `enos probe --grid repeat --part 1` and `--part 2`, with a results file of its own (`probe/repeat/results.jsonl`). The model is the acceptance run's (the `accept` config) on the repository's corpus. Each task in its own process: 40 steps in deterministic mode, the same again, a resume from step 20 in a new process, a normal-mode pair that should differ; every step's exact loss and a hash of the whole training state. Session 2 repeats it on another machine and compares with session 1's lines from the store. The switch is one trainer argument, off by default; `enos train` does not change. A free T4 run comes first. Decided by the owner on 6 December 2026, from two options. **Built** on the branch `deterministic-trial`; not run on a GPU |
+| The trial's checkpoint | Through the real store: one checkpoint of 2.79 GiB under the run `probe-repeat`, which session 2 fetches, then removes, and squashes the history. Decided by the owner on 6 December 2026, from two options |
+| How a paid session of the trial ends | The owner is told the minute it is finished and how to end it, and the probe's own unit limit stops it early. The notebook's last cell also ends its own runtime (`runtime.unassign()`, found in a forum post only): tried on the free T4 first and relied on only if it worked there. Decided by the owner on 6 December 2026, from two options |
 | The A100 that came unasked | At the start of the rehearsal's session Colab connected an A100 when an L4 was asked for. The owner chose to run G0's reduced probe on it at once, with G0's limit raised from 8 to 10 units for that session, then to end it and go on to the rehearsal on an L4. Decided by the owner on 6 December 2026. It changes no other decision: the mixed-GPU relay stays dropped and the card for G3 is still chosen after G1 and G2 |
 
 ## Where the work stands
@@ -561,9 +567,28 @@ the checks can fail, keep the state hash and the fixed-batch loss on in
 real runs, and make the CPU relay long enough to wrap the data; report the
 final loss and do not judge by it; admit `torch.compile` by comparing loss
 and gradients on one set of weights, with G1 as the real test; shrink the
-acceptance run. The record adds five cautions of the engineer's. None of
-it is a decision until the owner makes it, and each decision is entered in
-the table above. Nothing runs on Colab and no code changes until then.
+acceptance run. The record adds five cautions of the engineer's.
+
+**The owner decided the same day,** and the three decisions are in the
+table above: exact checks at each hand-over as the pass rule; a trial of
+deterministic mode first, in two short L4 sessions; and a comparison of
+loss and gradients as the rule for `torch.compile`. The order of work:
+the trial, as a small piece on the branch `deterministic-trial`; then the
+pass rule, with the new words of the SRS. The acceptance run's data and
+length are settled in that second piece's plan. Until the second piece is
+built and accepted, `docs/RELAY_ACCEPTANCE.md` describes a test that is
+not to be run.
+
+**The trial of deterministic mode is built, on the branch
+`deterministic-trial`, and waits for the owner's review;** see
+`docs/implementations/2026-12-06-deterministic-mode-trial.md`. The run
+sheet is `docs/REPEAT_TRIAL.md` and the notebook is
+`notebooks/repeat_trial.ipynb`. It ran on a CPU with the tiny model only,
+where every run repeats whatever the mode: that validates the trial's
+code and its comparisons, and says nothing about a GPU. Next, on Colab,
+by the owner: both parts as a smoke run on a free T4, then part 1 and
+part 2 on two L4 runtimes, about 1.3 units in all (estimate). The run
+sheet says, before anything runs, what each outcome leads to.
 
 **After the results file comes back**, three things are owed, and none can
 be written before: the G0 report (measured memory against the estimate at
@@ -625,16 +650,36 @@ Still to ask the owner, when it starts to block:
 - Two changes to `relay_acceptance.ipynb`: its check part should not need an
   account label and a burn rate, and the upload progress bars bury the
   report.
-- From the rehearsal's first try, before anything else on Colab: which
-  option of the design brief, or which mix; whether the brief goes to
-  the expert first; whether option 4's short session is worth 0.7 units
-  before the rest is decided; the new words of NFR-01, NFR-02 and
-  FR-RLY-16 to 18 that follow; and the step count and checkpoint
-  interval of `accept`. Still not seen: whether the stop button stops a
-  segment cleanly.
+- After the decisions of 6 December 2026 on the acceptance test: the
+  design of the trial piece; then the new words of NFR-01, NFR-02 and
+  FR-RLY-16 to 18; the acceptance run's data and length (the
+  repository's corpus, a larger one written by the corpus tool, or a
+  generated stream), with the step count and checkpoint interval of
+  `accept`; and the bound of the compile comparison, once measured.
+  Still not seen: whether the stop button stops a segment cleanly.
 
 Notes for whoever builds it:
 
+- PyTorch's deterministic switch belongs to the whole process. Only the
+  trial's child processes turn it on, through `Trainer(deterministic=True)`.
+  A test that turns it on must turn it off again:
+  `tests/test_probe_repeat.py` has a fixture that fails any test that
+  leaves it on.
+- The keys of the trial's tasks hold the part (`repeat/p1/...`), so the
+  second session is never skipped for the first one's lines. Its
+  comparisons are made by the harness from the results file, which needs
+  no PyTorch. Do not move them into a child.
+- A child process opens a store with `relay.stores.open_named_store`,
+  never through the command.
+- A training state's digest covers the code's commit, so the trial's two
+  sessions must run one commit: the notebook takes a full hash, and part 2
+  refuses another commit than part 1's. In part 1 the normal-mode pair runs
+  before the resumed run, so that its state can be the checkpoint when
+  PyTorch refuses the deterministic run. Keep that order.
+- A folder's listing on the Hugging Face store is recursive. A delete whose
+  keys lie in a folder and in one under it once named a file twice; found by
+  the trial's test against the stand-in on 6 December 2026, and fixed in
+  `HubStorage._present`.
 - A paid Colab session is not started unless its end does not depend on
   the AI session: tell the owner when it will be done and how to end it,
   or let the notebook end its own runtime after the last cell. On
@@ -716,11 +761,12 @@ change the pin, edit both groups in `pyproject.toml`, run `uv lock`, and update
 
 ```
 docs/                 ROADMAP, SRS, diagrams, TRACEABILITY, G0_PROBE, G0_BENCHMARK, RELAY_TURN,
-                      RELAY_ACCEPTANCE, CHECKPOINT_STORE
+                      RELAY_ACCEPTANCE, CHECKPOINT_STORE, REPEAT_TRIAL
 docs/implementations/ one document per reviewed piece of work, and its template
 configs/              named configs: tiny (tests), bench (the benchmark), accept (the relay
                       acceptance test), g1, g2, enos (provisional)
-notebooks/            g0_probe, g0_benchmark, relay_turn, relay_acceptance; committed without outputs
+notebooks/            g0_probe, g0_benchmark, relay_turn, relay_acceptance, repeat_trial;
+                      committed without outputs
 registry/             benchmark_log.jsonl, the shared benchmark log; card_availability.md,
                       which cards Colab connected and when; relay_acceptance/,
                       the acceptance records the gate-run guard reads
@@ -738,12 +784,14 @@ src/cassandra_enos/
                       baton, run log, accounting, resume checks, the relay turn,
                       the acceptance record and the gate-run guard, the
                       Hugging Face store (hub.py is the only code that talks
-                      to Hugging Face) and the store check
+                      to Hugging Face), the store check, and stores.py, which
+                      opens a store from its name
   eval/               validation loss, pass lines, result records, evaluating a run
   bench.py            the benchmark: a batch-size sweep driving the trainer
   probe/              gate G0, the shape probe: plan (what runs, as data), worker (one
                       task in one process), results (the file in the store), harness
-                      (one session, its budgets and its resume)
+                      (one session, its budgets and its resume), repeat (one task
+                      of the trial of deterministic mode)
   accounts.py         account labels; an email address is refused
   pyguard.py, entry.py  the Python 3.12 guard, and where the `enos` command starts
   device.py, provenance.py, clock.py, metrics.py, cli.py

@@ -48,10 +48,14 @@ VARIABLES = {
     "TEST": "accept",
     "UNITS_SPENT": "0.0",
     "SMOKE_FLAG": "--smoke",
+    "GRID": "repeat",
+    "PART": "1",
+    "MAX_UNITS": "2.0",
 }
 PROBE = REPO / "notebooks" / "g0_probe.ipynb"
 TURN = REPO / "notebooks" / "relay_turn.ipynb"
 ACCEPTANCE = REPO / "notebooks" / "relay_acceptance.ipynb"
+TRIAL = REPO / "notebooks" / "repeat_trial.ipynb"
 SEED_RUNS = [f"accept-seed{seed}" for seed in range(5)]
 
 
@@ -322,7 +326,7 @@ def run_card_check(
     exec("\n".join(card_check(notebook)), namespace)
 
 
-@pytest.mark.parametrize("notebook", [PROBE, TURN, ACCEPTANCE], ids=lambda path: path.name)
+@pytest.mark.parametrize("notebook", [PROBE, TURN, ACCEPTANCE, TRIAL], ids=lambda path: path.name)
 def test_a_notebook_stops_when_colab_connected_another_card(
     notebook: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -516,7 +520,7 @@ def test_the_acceptance_notebook_needs_one_full_commit_for_every_run() -> None:
     assert "!git checkout" not in "\n".join(lines) or "{REVISION}" in "\n".join(lines)
 
 
-@pytest.mark.parametrize("notebook", [TURN, ACCEPTANCE, PROBE], ids=lambda path: path.name)
+@pytest.mark.parametrize("notebook", [TURN, ACCEPTANCE, PROBE, TRIAL], ids=lambda path: path.name)
 def test_a_notebook_with_a_store_hands_the_token_on_without_showing_it(notebook: Path) -> None:
     """NFR-07: the token goes from Colab's secrets to the environment, and nowhere else."""
     lines = [line.strip() for line in code_lines(notebook)]
@@ -606,6 +610,47 @@ def test_the_probe_notebook_runs_everything_from_one_cell_with_one_command() -> 
     assert any("SMOKE or BURN_RATE > 0" in line for line in lines)
     # The results file a session leaves is offered for download.
     assert 'files.download("/content/CASSANDRA-Enos/local/probe/g0/results.jsonl")' in lines
+
+
+def test_the_trial_notebook_runs_one_part_and_can_end_its_own_runtime() -> None:
+    """The trial of deterministic mode: one command a session, and an end that waits for nobody."""
+    cells = code_cells(TRIAL)
+    (command,) = enos_commands(TRIAL)
+    assert command.handler.__name__ == "_probe"
+    # Its own results file, so G0's is untouched, and a limit of its own.
+    assert (command.grid, command.part, command.name) == ("repeat", 1, "repeat")
+    assert command.max_units == 2.0
+    assert command.redo is False
+    assert command.allow_dirty is False
+    lines = code_lines(TRIAL)
+    # The part is unset until it is filled in, and nothing runs without it.
+    assert "PART = 0" in lines
+    assert any(line.startswith("assert PART in (1, 2)") for line in lines)
+    # A smoke run is asked for by one setting and is another plan.
+    assert "SMOKE = False" in lines
+    assert 'GRID = "repeat-smoke" if SMOKE else "repeat"' in lines
+    assert any("SMOKE or BURN_RATE > 0" in line for line in lines)
+    assert 'RESULTS_FILE = "/content/CASSANDRA-Enos/local/probe/repeat/results.jsonl"' in lines
+    # Both sessions run one commit: a state names its commit, so a branch is refused.
+    assert 'REVISION = ""' in lines
+    assert any(line.startswith("assert len(REVISION) == 40") for line in lines)
+    # The cell before the last one cannot stop the notebook on a missing file,
+    # which would leave the runtime connected.
+    download = [line.strip() for line in cells[-2]]
+    assert "if Path(RESULTS_FILE).exists():" in download
+    assert "files.download(RESULTS_FILE)" in download
+    assert download.index("if Path(RESULTS_FILE).exists():") < download.index(
+        "files.download(RESULTS_FILE)"
+    )
+    # The runtime is ended by the last cell, after everything else, and only when asked.
+    assert "END_RUNTIME = False" in lines
+    assert [line.strip() for line in cells[-1]] == [
+        "if END_RUNTIME:",
+        "from google.colab import runtime",
+        "",
+        "runtime.unassign()",
+    ]
+    assert not any("unassign" in line for cell in cells[:-1] for line in cell)
 
 
 def test_the_benchmark_notebook_runs_both_passes() -> None:

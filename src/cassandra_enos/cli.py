@@ -7,7 +7,6 @@ Built so far: ``config``, ``tokenizer``, ``data``, ``bench``, ``probe``,
 
 import argparse
 import os
-import re
 import signal
 import sys
 import threading
@@ -84,12 +83,11 @@ from cassandra_enos.relay.accounting import (
 from cassandra_enos.relay.baton import BatonError, BatonLostError, describe, read_baton
 from cassandra_enos.relay.checkpoint import CheckpointError, read_latest
 from cassandra_enos.relay.hf import HubStorage
-from cassandra_enos.relay.hub import HuggingFaceHub
-from cassandra_enos.relay.local import LocalFolderStorage
 from cassandra_enos.relay.resume import ResumeRefusedError
 from cassandra_enos.relay.runlog import RunLogError, SegmentRecord, read_run_log
 from cassandra_enos.relay.storage import Reclaimable, Storage, StorageError
 from cassandra_enos.relay.storecheck import check_store
+from cassandra_enos.relay.stores import StoreNameError, open_named_store
 from cassandra_enos.relay.turn import (
     TurnError,
     TurnRequest,
@@ -303,12 +301,12 @@ def _probe(args: argparse.Namespace) -> int:
             past_first_contact=args.past_first_contact,
             simulate_oom_from=args.simulate_oom_from,
             task_timeout_minutes=args.task_timeout_minutes,
+            part=args.part,
+            # Only a repeat trial hands the store's name to its child processes.
+            store_name=_store_name(args.store) if args.grid.startswith("repeat") else None,
         ),
     )
     return 0 if report.complete else 1
-
-
-_HUB_REPOSITORY = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._-]*")
 
 
 def _open_store(
@@ -316,30 +314,24 @@ def _open_store(
 ) -> Storage:
     """The checkpoint store named by ``--store`` or the ENOS_STORE variable.
 
-    ``hf:<organisation>/<name>`` is a Hugging Face repository; the token is
-    read by the client library from the HF_TOKEN environment variable, never
-    by this program. ``local:<folder>`` or a plain path is a local folder.
-
-    ``hub_atomic`` says whether a baton claim may rely on the Hugging Face
-    store's conditional write alone (``relay.hub_conditional_write_atomic``).
-    ``retry_seconds`` is how long one write to the Hugging Face store is
-    retried; None leaves the store's own five minutes.
+    How a store is named, and what the two arguments mean, is in
+    ``relay.stores.open_named_store``.
     """
+    spec = _store_name(value)
+    try:
+        return open_named_store(spec, hub_atomic=hub_atomic, retry_seconds=retry_seconds)
+    except StoreNameError as error:
+        raise CommandError(str(error)) from error
+
+
+def _store_name(value: str | None) -> str:
+    """The store's name, from ``--store`` or the ENOS_STORE variable."""
     spec = value or os.environ.get(STORE_VARIABLE, "")
     if not spec:
         raise CommandError(
             f"name the checkpoint store with --store or the {STORE_VARIABLE} variable"
         )
-    scheme, separator, rest = spec.partition(":")
-    if separator and scheme == "hf":
-        if not _HUB_REPOSITORY.fullmatch(rest):
-            raise CommandError(
-                f"a Hugging Face store is named hf:<organisation>/<repository>, not {spec!r}"
-            )
-        if retry_seconds is None:
-            return HubStorage(HuggingFaceHub(rest), atomic=hub_atomic)
-        return HubStorage(HuggingFaceHub(rest), atomic=hub_atomic, retry_seconds=retry_seconds)
-    return LocalFolderStorage(Path(rest if separator and scheme == "local" else spec))
+    return spec
 
 
 def _config_with_overrides(args: argparse.Namespace) -> Config:
@@ -823,6 +815,12 @@ def build_parser() -> argparse.ArgumentParser:
         type=float,
         help="units the probe spent before this session, from Colab's balance. The command "
         "also counts earlier sessions by its own clock and uses the larger figure",
+    )
+    probe.add_argument(
+        "--part",
+        type=int,
+        choices=[1, 2],
+        help="for --grid repeat and its kin: which of the trial's two sessions this is",
     )
     probe.add_argument("--name", default=DEFAULT_NAME, help="the probe's name in the store")
     probe.add_argument("--scratch-dir", default=str(DEFAULT_PROBE_DIR))

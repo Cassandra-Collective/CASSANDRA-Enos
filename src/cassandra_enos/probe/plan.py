@@ -18,6 +18,12 @@ The grid, its order and its vocabularies are the owner's decisions of
   shape only, plus two rows at the real G1 and G2 shapes (GPT-2 vocabulary);
 - gate shapes first, so what is lost if the budget ends matters least;
 - a reduced grid on the A100: depths 12 and 24, both contexts.
+
+Three more modes are not G0. They are the trial of PyTorch's deterministic
+mode that the owner decided on 6 December 2026: the acceptance run's model
+trained a few steps, twice, resumed once, in two sessions on two machines,
+to see whether a run on a GPU can repeat bit for bit. ``build_plan`` says
+what they hold; ``repeat_tasks`` says what a session of them runs.
 """
 
 from dataclasses import asdict, dataclass
@@ -34,8 +40,21 @@ MICRO_BATCHES = (1, 2, 4, 8, 16, 32)
 
 # full: the L4's grid. reduced: the A100's. smoke: a trial of the software on
 # any GPU, which measures nothing. tiny: the harness itself, on a CPU.
-Mode = Literal["full", "reduced", "smoke", "tiny"]
-MODES: tuple[Mode, ...] = ("full", "reduced", "smoke", "tiny")
+# repeat: the trial of deterministic mode on a card with native bf16.
+# repeat-smoke: the same on any GPU, as a trial of the software.
+# repeat-tiny: the same on a CPU, for the tests.
+Mode = Literal["full", "reduced", "smoke", "tiny", "repeat", "repeat-smoke", "repeat-tiny"]
+MODES: tuple[Mode, ...] = (
+    "full", "reduced", "smoke", "tiny", "repeat", "repeat-smoke", "repeat-tiny",
+)  # fmt: skip
+# The two sessions of a repeat trial. The second runs on another runtime.
+PARTS = (1, 2)
+# What the children of a repeat trial get in their environment: PyTorch
+# asks for it before some CUDA operations will run deterministically.
+REPEAT_ENVIRONMENT = {"CUBLAS_WORKSPACE_CONFIG": ":4096:8"}
+# The folder, under the probe's scratch folder, where a repeat trial keeps
+# its one checkpoint as a local store.
+REPEAT_LOCAL_STORE = "repeat-store"
 # Whether a line is a measurement, a smoke run's, or a CPU trial of the harness.
 Purpose = Literal["measure", "smoke", "tiny"]
 
@@ -89,6 +108,25 @@ class FirstContact:
 
 
 @dataclass(frozen=True)
+class Repeat:
+    """The trial of deterministic mode: one named config, trained a few steps.
+
+    The run reads the config's own dataset through the data path every
+    run uses. ``overrides`` may change what a card needs to hold the run
+    and nothing else.
+    """
+
+    config: str
+    # Optimizer steps of each run, and the step at which its state is
+    # hashed and, in one run, saved. The resumed run trains the rest.
+    steps: int
+    save_at: int
+    # Steps of the run that only lists what has no deterministic form.
+    list_steps: int
+    overrides: tuple[tuple[str, Any], ...] = ()
+
+
+@dataclass(frozen=True)
 class Timing:
     """How long one cell trains."""
 
@@ -124,6 +162,8 @@ class Plan:
     # Minutes the whole session should take. A target, not a promise: no GPU
     # speed is known before the probe has run.
     minutes: float | None
+    # The trial of deterministic mode, in place of a grid, or None.
+    repeat: Repeat | None = None
 
 
 def _flagship(depth: int, context: int) -> Shape:
@@ -252,7 +292,54 @@ def build_plan(mode: Mode) -> Plan:
             timing=Timing(warmup_steps=1, min_steps=2, target_seconds=0.0, max_steps=2),
             minutes=None,
         )
+    if mode in ("repeat", "repeat-smoke", "repeat-tiny"):
+        return _repeat_plan(mode)
     raise PlanError(f"unknown probe mode {mode!r}")
+
+
+def _repeat_plan(mode: Mode) -> Plan:
+    """A plan with no grid: the trial of deterministic mode."""
+    if mode == "repeat":
+        purpose: Purpose = "measure"
+        # Room for nine tasks at a speed nobody has measured. The unit limit,
+        # not this target, is what caps the cost.
+        precision, mixed, minutes = "bf16", False, 30.0
+        # The acceptance run's model and data, as that config has them.
+        repeat = Repeat(config="accept", steps=40, save_at=20, list_steps=3)
+    elif mode == "repeat-smoke":
+        purpose = "smoke"
+        precision, mixed, minutes = "bf16", True, 30.0
+        repeat = Repeat(
+            config="accept",
+            steps=10,
+            save_at=5,
+            list_steps=3,
+            # A card without native bf16 computes in its own precision, and
+            # a smaller micro-batch leaves a T4 room. Neither is the run a
+            # measurement is made on.
+            overrides=(
+                ("train.allow_mixed_precision", True),
+                ("train.micro_batch_size", 4),
+            ),
+        )
+    else:
+        purpose = "tiny"
+        precision, mixed, minutes = "fp32", False, None
+        repeat = Repeat(config="tiny", steps=8, save_at=4, list_steps=2)
+    return Plan(
+        mode=mode,
+        purpose=purpose,
+        precision=precision,
+        allow_mixed_precision=mixed,
+        first_contact=None,
+        first_contact_required=False,
+        rows=(),
+        compiled=(),
+        checkpoint=None,
+        timing=_MEASURED,
+        minutes=minutes,
+        repeat=repeat,
+    )
 
 
 def mode_for_card(gpu_type: str, *, smoke: bool, native_bf16: bool) -> Mode:
@@ -392,12 +479,151 @@ def checkpoint_task(plan: Plan) -> JsonDict:
     }
 
 
+# The trial of deterministic mode: what one session runs.
+
+
+def repeat_key(part: int, name: str) -> str:
+    """A task's key. The part is in it, so the second session, on the same
+    kind of card, never takes the first one's line for its own.
+    """
+    return f"repeat/p{part}/{name}"
+
+
+def repeat_run_name(probe_name: str) -> str:
+    """The run under which the trial's one checkpoint crosses the store."""
+    return f"probe-{probe_name}"
+
+
+def _repeat_base(plan: Plan, part: int, name: str, kind: str) -> JsonDict:
+    repeat = plan.repeat
+    if repeat is None:
+        raise PlanError(f"the {plan.mode} plan has no repeat trial")
+    if part not in PARTS:
+        raise PlanError(f"a repeat trial has parts 1 and 2, not {part!r}")
+    return {
+        "kind": kind,
+        "key": repeat_key(part, name),
+        "part": part,
+        "config": repeat.config,
+        "overrides": dict(repeat.overrides),
+        "environment": dict(REPEAT_ENVIRONMENT),
+    }
+
+
+def repeat_list_task(plan: Plan, part: int) -> JsonDict:
+    """A few steps with warnings in place of errors: what has no deterministic form."""
+    assert plan.repeat is not None
+    task = _repeat_base(plan, part, "list", "repeat_list")
+    task["steps"] = plan.repeat.list_steps
+    return task
+
+
+def repeat_run_task(
+    plan: Plan,
+    part: int,
+    name: str,
+    *,
+    deterministic: bool,
+    save: bool = False,
+    save_if_missing: bool = False,
+    resume: bool = False,
+) -> JsonDict:
+    """One run from the seed, or the second half of one from the saved checkpoint."""
+    assert plan.repeat is not None
+    task = _repeat_base(plan, part, name, "repeat_run")
+    task.update(
+        {
+            "deterministic": deterministic,
+            "steps": plan.repeat.steps,
+            "save_at": plan.repeat.save_at,
+            "save": save,
+            # Save only when the scratch folder holds no checkpoint yet.
+            "save_if_missing": save_if_missing,
+            "resume": resume,
+        }
+    )
+    return task
+
+
+def repeat_forward_task(plan: Plan, part: int, name: str, *, deterministic: bool) -> JsonDict:
+    """The saved checkpoint, loaded, and its loss on the validation tokens, forward only."""
+    task = _repeat_base(plan, part, name, "repeat_forward")
+    task["deterministic"] = deterministic
+    return task
+
+
+def repeat_store_task(plan: Plan, part: int, action: str, *, store: str, run: str) -> JsonDict:
+    """The checkpoint to the real store, back from it, or out of it."""
+    if action not in ("upload", "download", "remove"):
+        raise PlanError(f"unknown store action {action!r}")
+    task = _repeat_base(plan, part, action, "repeat_store")
+    task.update({"action": action, "store": store, "run": run})
+    return task
+
+
+def repeat_tasks(plan: Plan, part: int, *, store: str, run: str) -> list[JsonDict]:
+    """What one session of the trial runs, in order.
+
+    Part 1, on one machine: what has no deterministic form; a run in
+    deterministic mode that saves its state half way; the same run again;
+    the same pair without deterministic mode, which is expected to differ;
+    the deterministic run's second half from the saved state, in a new
+    process; the saved state's loss, forward only, in both modes; and the
+    saved state to the store. If PyTorch refuses the deterministic run,
+    the normal-mode run's state is the one saved, so that what needs no
+    deterministic mode is still measured.
+
+    Part 2, on another machine: the saved state back from the store; the
+    list again; the run from the seed; its second half from the state the
+    first machine saved; that state's loss in both modes; and the state
+    out of the store.
+    """
+
+    def run_task(name: str, **more: bool) -> JsonDict:
+        return repeat_run_task(plan, part, name, **more)
+
+    common_tail = [
+        repeat_forward_task(plan, part, "forward-det", deterministic=True),
+        repeat_forward_task(plan, part, "forward-plain", deterministic=False),
+    ]
+    if part == 1:
+        return [
+            repeat_list_task(plan, part),
+            run_task("det-a", deterministic=True, save=True),
+            run_task("det-b", deterministic=True),
+            # Before the resume: if PyTorch refused the deterministic run, this
+            # one's state is the checkpoint, and the rest of the part still has one.
+            run_task("plain-a", deterministic=False, save_if_missing=True),
+            run_task("plain-b", deterministic=False),
+            run_task("det-resume", deterministic=True, resume=True),
+            *common_tail,
+            repeat_store_task(plan, part, "upload", store=store, run=run),
+        ]
+    return [
+        repeat_store_task(plan, part, "download", store=store, run=run),
+        repeat_list_task(plan, part),
+        run_task("det-a", deterministic=True),
+        run_task("det-resume", deterministic=True, resume=True),
+        *common_tail,
+        repeat_store_task(plan, part, "remove", store=store, run=run),
+    ]
+
+
 def describe(plan: Plan) -> list[str]:
     """The plan as lines of text, in the order it runs."""
     lines = [f"plan {plan.mode}: {plan.purpose}, {plan.precision}"]
     if plan.minutes is not None:
         lines[0] += f", target {plan.minutes:g} minutes"
     lines.append("  environment")
+    if plan.repeat is not None:
+        repeat = plan.repeat
+        lines.append(
+            f"  the trial of deterministic mode: config {repeat.config}, {repeat.steps} steps, "
+            f"state saved at step {repeat.save_at}; each task in a new process"
+        )
+        for part in PARTS:
+            names = [task["key"] for task in repeat_tasks(plan, part, store="", run="")]
+            lines.append(f"  part {part}: " + ", ".join(name.split("/")[-1] for name in names))
     if plan.first_contact is not None:
         contact = plan.first_contact
         lines.append(
