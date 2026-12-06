@@ -21,6 +21,8 @@ status ``not_deterministic`` with that message.
 """
 
 import contextlib
+import hashlib
+import json
 import os
 import shutil
 import warnings
@@ -120,12 +122,37 @@ def _forward_loss(trainer: Trainer) -> float:
     return float(trainer.validate().loss)
 
 
+def _field_digest(value: object) -> str:
+    text = json.dumps(value, sort_keys=True, allow_nan=False)
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
+
+
+def state_fields(state: JsonDict) -> dict[str, str]:
+    """A short digest of each field of a snapshot's ``state``.
+
+    The digest of the whole says only that two states differ. These say
+    where: the step, the data cursor, one of the random-number
+    generators, an optimizer's values, the commit. A field that holds
+    fields is taken apart one level.
+    """
+    fields: dict[str, str] = {}
+    for name, value in state.items():
+        if isinstance(value, dict) and value:
+            for inner, part in value.items():
+                fields[f"{name}.{inner}"] = _field_digest(part)
+        else:
+            fields[name] = _field_digest(value)
+    return fields
+
+
 def _point(trainer: Trainer) -> JsonDict:
     """The whole training state at this step, as digests, and its forward loss."""
     loss = _forward_loss(trainer)
+    snapshot = trainer.snapshot()
     return {
         "step": trainer.step,
-        "digest": trainer.snapshot().digest(),
+        "digest": snapshot.digest(),
+        "state_fields": state_fields(snapshot.state),
         "forward_loss": loss,
         "forward_loss_hex": loss.hex(),
     }

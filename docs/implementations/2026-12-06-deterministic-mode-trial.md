@@ -49,7 +49,8 @@ run or may only warn.
 | `src/cassandra_enos/probe/results.py` | The status `not_deterministic`, which a rerun does not try again |
 | `src/cassandra_enos/relay/hf.py` | A fault found by the trial's tests: `delete_many` named a file twice when its keys lay in a folder and in a folder under it |
 | `notebooks/repeat_trial.ipynb` | New. One session of the trial; its last cell can end the runtime |
-| `tests/test_probe_repeat.py` | New. 27 tests |
+| `tests/test_probe_repeat.py` | New. 28 tests |
+| `tests/test_hf.py` | One test: a delete that spans a folder and one under it |
 | `tests/test_colab.py` | The new notebook under the tests every notebook passes, and one of its own |
 | `docs/REPEAT_TRIAL.md` | New. The run sheet, with what each outcome leads to |
 | `docs/TRACEABILITY.md` | NFR-01 and NFR-02: the trial, and what covers it |
@@ -127,10 +128,23 @@ which keys are present with one listing for each folder, and a folder's
 listing is recursive, in the stand-in and in the client code alike. Keys in
 a folder and in a folder under it were therefore listed twice, and
 `delete_many` asked for the same file's removal twice in one commit. The
-relay never did that: it deletes one checkpoint's folder at a time. The
-trial removes a whole run. The listing is now a set. How the real Hub
+relay's own calls, by reading them, name keys in one folder or in folders
+side by side. The trial removes a whole run. The listing is now a set, and
+the store's own tests cover it. How the real Hub
 treats a commit that names a file twice is not known and no longer
 matters.
+
+**A difference has a name.** The digest of the rest of the state covers
+about fifteen fields at once, and one of them, the GPU's random-number
+state, is empty on a CPU and so has never been through a restore in a
+test. Each point of a run therefore also records a short digest of every
+field, and a comparison that differs lists the fields that do.
+
+**A part is one machine's.** If a part is run again on a runtime that does
+not hold the trial's checkpoint, it is another runtime than the one that
+began the part. The whole part then starts again, so that "twice on this
+machine" never compares two machines. In the same runtime a cut-off part is
+only finished.
 
 **Two sessions, one results file.** Every task's key holds its part, so the
 second session, on the same kind of card, is never skipped for the first
@@ -181,6 +195,7 @@ There are no statistics in the trial: every comparison is equality of bits.
 | 40 steps with the state saved at step 20; ten and five in the smoke run; three steps in the listing run | The engineer |
 | A normal-mode pair in part 1, so that the comparison is seen to fail on a GPU | The engineer, after review |
 | The normal-mode run saves the checkpoint when the deterministic run is refused; part 2 refuses another commit; a state is compared in three parts | The engineer, after review |
+| A part run again on another runtime starts from its first task; each field of the state has a digest; 30 minutes for a session, not 20 | The engineer, after review |
 | The comparisons in the harness, from the results file, each as a line | The engineer |
 | A new notebook, not a setting of `g0_probe.ipynb` | The engineer: that notebook is tested to run one command with no plan named |
 | `open_named_store` moved out of the command | The engineer: a child process opens the store, and must not import the command for it |
@@ -214,7 +229,8 @@ Windows 11, Python 3.12, PyTorch 2.10.0+cpu, 6 December 2026, the tiny model
 | A smoke run's part 2 follows its part 1 on a T4, and a measurement's part 2 does not take it for its own | `::test_a_smoke_run_s_second_part_follows_its_first_on_a_t4` (stand-in results) |
 | The listing run collects what warns | `::test_the_listing_run_names_what_only_warns` (the warning is a stand-in's) |
 | Both parts with the real tasks, the second from another scratch folder, the checkpoint through a folder store and removed from it | `::test_the_whole_trial_on_a_cpu_in_two_sessions` |
-| A lost runtime's checkpoint is made again | `::test_a_new_runtime_makes_the_checkpoint_again` |
+| On a new runtime a cut-off part starts again as a whole; in the same runtime it is only finished | `::test_a_new_runtime_makes_the_checkpoint_again`, `::test_a_runtime_lost_late_in_a_part_starts_the_part_again` |
+| A delete on the Hub's store that spans a folder and one under it | `tests/test_hf.py::test_a_delete_that_spans_a_folder_and_one_under_it_names_each_file_once` |
 | A pair that differs, a resume that differs, the step where | `::test_a_pair_that_differs_is_said_and_recorded` (stand-in results) |
 | Across the two parts: a run, the checkpoint, a resume, the forward loss; one card or two | `::test_the_second_part_compares_with_the_first_across_the_store`, `::test_the_same_card_twice_is_said` |
 | Part 2 waits for part 1; a session cut short leaves the checkpoint in the store | `::test_the_second_part_waits_for_the_first`, `::test_a_session_stopped_early_leaves_the_checkpoint_in_the_store` |
@@ -234,7 +250,10 @@ Everything CI runs: `bash scripts/check.sh`.
 - The checkpoint through the real Hugging Face store. The tests use a
   folder and the stand-in for the Hub, with the tiny model's checkpoint and
   not one of 2.79 GiB.
-- `runtime.unassign()`. No test can call it.
+- `runtime.unassign()`. No test can call it. Nor whether the browser still
+  receives the results file when the runtime ends straight after.
+- The GPU's random-number state through a save and a restore: on a CPU it
+  is empty.
 - The GPU's UUID from `nvidia-smi` on Colab, and whether two sessions get
   two cards.
 - The times and units of the run sheet.

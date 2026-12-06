@@ -598,6 +598,27 @@ def test_several_objects_are_removed_in_one_commit_and_a_missing_one_is_no_error
     assert len(hub.messages) == before + 1, "nothing left to remove is no commit"
 
 
+def test_a_delete_that_spans_a_folder_and_one_under_it_names_each_file_once(
+    storage: HubStorage, hub: FakeHub, tmp_path: Path
+) -> None:
+    """A folder's listing holds the folders under it, so a key there is listed twice.
+
+    Removing a whole run does this: LATEST lies in the run's folder and the
+    checkpoint's files in a folder under it.
+    """
+    storage.put_files(files_to_put(tmp_path, GROUP))
+    storage.put("runs/demo/LATEST", SMALL)
+    before = len(hub.messages)
+    keys = storage.list_keys("runs/demo/")
+    assert "runs/demo/LATEST" in keys
+    assert set(GROUP) < set(keys)
+
+    storage.delete_many(keys)
+
+    assert len(hub.messages) == before + 1, "one commit, each file named once"
+    assert storage.list_keys("runs/demo/") == []
+
+
 def test_objects_another_session_removed_in_the_same_moment_are_no_error(
     storage: HubStorage, hub: FakeHub, tmp_path: Path
 ) -> None:

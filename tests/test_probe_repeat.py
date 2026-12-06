@@ -223,6 +223,15 @@ def test_a_run_reports_exact_losses_and_the_state_at_two_points(tmp_path: Path) 
     assert len(result["losses_hex"]) == 8
     assert all(float.fromhex(value) > 0 for value in result["losses_hex"])
     assert (result["middle"]["step"], result["end"]["step"]) == (4, 8)
+    # Each field of the rest of the state has a digest of its own, so a difference has a name.
+    fields = result["middle"]["state_fields"]
+    assert {"step", "tokens_trained", "code_commit", "seed", "config_hash"} <= set(fields)
+    assert {"rng.torch", "rng.python", "rng.numpy", "rng.cuda"} <= set(fields)
+    assert any(name.startswith("cursor.") for name in fields)
+    assert any(name.startswith("optimizer.") for name in fields)
+    changed = {name for name in fields if fields[name] != result["end"]["state_fields"].get(name)}
+    assert {"step", "tokens_trained"} <= changed
+    assert not {"seed", "config_hash", "code_commit"} & changed
     assert result["middle"]["digest"]["all"] != result["end"]["digest"]["all"]
     assert float.fromhex(result["middle"]["forward_loss_hex"]) == result["middle"]["forward_loss"]
     assert result["config_hash"] == Config.named("tiny").canonical_hash()
@@ -437,19 +446,34 @@ def test_a_new_runtime_makes_the_checkpoint_again(tmp_path: Path) -> None:
     assert runner.calls[-1] == repeat_key(1, "plain-b")
     report, runner = trial.run(1, "runtime-1b")
     assert report.complete, trial.text
-    # The runs that can save are recorded, and run again because det-resume needs
-    # what one of them saves. det-a saves it; plain-a finds it there and saves nothing.
+    # Its lines must all be one machine's, so the part starts again: nothing is skipped.
+    assert runner.calls == ["environment", *(repeat_key(1, name) for name in PART_1)]
+    assert report.skipped == 0
+    assert "the part is run again from its start" in trial.text
+    newest = {line["key"]: line for line in trial.lines() if line["kind"] == "repeat_run"}
+    sessions = {line["session"] for line in newest.values()}
+    assert len(sessions) == 1, "the pair that is compared comes from one session"
+    # det-a saves the checkpoint; plain-a finds it there and saves nothing.
+    assert "checkpoint_checksum" in newest[repeat_key(1, "det-a")]["result"]
+    assert "checkpoint_checksum" not in newest[repeat_key(1, "plain-a")]["result"]
+
+
+def test_a_runtime_lost_late_in_a_part_starts_the_part_again(tmp_path: Path) -> None:
+    """Cut off after the resume: the forward losses and the upload are still to come."""
+    trial = Trial(tmp_path)
+    report, runner = trial.run(1, "runtime-1", stop_at=repeat_key(1, "forward-plain"))
+    assert report.stop_reason == "interrupted"
+    report, runner = trial.run(1, "runtime-1b")
+    assert report.complete, trial.text
+    assert runner.calls == ["environment", *(repeat_key(1, name) for name in PART_1)]
+    # In the same runtime a cut-off part is only finished: the checkpoint is still there.
+    other = Trial(tmp_path / "other")
+    other.run(1, "runtime-1", stop_at=repeat_key(1, "forward-plain"))
+    report, runner = other.run(1, "runtime-1")
+    assert report.complete, other.text
     assert runner.calls == [
-        "environment",
-        *(repeat_key(1, name) for name in PART_1 if name not in ("list", "det-b", "plain-b")),
-    ]
-    saved = {
-        line["key"]: "checkpoint_checksum" in line["result"]
-        for line in trial.lines()
-        if line["kind"] == "repeat_run" and line["session"] == trial.lines()[-1]["session"]
-    }
-    assert saved[repeat_key(1, "det-a")] is True
-    assert saved[repeat_key(1, "plain-a")] is False
+        "environment", repeat_key(1, "forward-plain"), repeat_key(1, "upload"),
+    ]  # fmt: skip
 
 
 # The comparisons, on stand-in results that differ
@@ -459,6 +483,7 @@ def point(step: int, tag: str) -> JsonDict:
     return {
         "step": step,
         "digest": {"weights": tag, "optimizer": tag, "state": tag, "all": tag},
+        "state_fields": {"step": str(step), "rng.cuda": tag, "code_commit": "c"},
         "forward_loss": 1.5,
         "forward_loss_hex": (1.5).hex(),
     }
@@ -559,6 +584,10 @@ def test_a_pair_that_differs_is_said_and_recorded(tmp_path: Path) -> None:
     plain = found[NORMAL_PAIR]
     assert plain["status"] == "differs"
     assert plain["result"]["first_step_that_differs"] == 3
+    # A state that differs names the fields that do.
+    assert plain["result"]["other_state_fields_that_differ_at_the_save_point"] == ["rng.cuda"]
+    assert plain["result"]["other_state_fields_that_differ_at_the_end"] == ["rng.cuda"]
+    assert "other state, at the save point: rng.cuda" in trial.text
     assert plain["result"]["expected_to_differ"] is True
     assert plain["result"]["checks"] == {
         "losses": False, **state("at the save point", False), **state("at the end", False),
@@ -834,7 +863,7 @@ def test_a_session_stopped_early_leaves_the_checkpoint_in_the_store(tmp_path: Pa
     clock = FakeClock()
 
     def alter(key: str, result: JsonDict) -> JsonDict:
-        # Each task takes six minutes, so the 20 of the plan run out.
+        # Each task takes six minutes, so the 30 of the plan run out.
         clock.advance(360.0)
         return result
 

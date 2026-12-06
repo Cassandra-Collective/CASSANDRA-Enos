@@ -301,12 +301,14 @@ def _repeat_plan(mode: Mode) -> Plan:
     """A plan with no grid: the trial of deterministic mode."""
     if mode == "repeat":
         purpose: Purpose = "measure"
-        precision, mixed, minutes = "bf16", False, 20.0
+        # Room for nine tasks at a speed nobody has measured. The unit limit,
+        # not this target, is what caps the cost.
+        precision, mixed, minutes = "bf16", False, 30.0
         # The acceptance run's model and data, as that config has them.
         repeat = Repeat(config="accept", steps=40, save_at=20, list_steps=3)
     elif mode == "repeat-smoke":
         purpose = "smoke"
-        precision, mixed, minutes = "bf16", True, 20.0
+        precision, mixed, minutes = "bf16", True, 30.0
         repeat = Repeat(
             config="accept",
             steps=10,

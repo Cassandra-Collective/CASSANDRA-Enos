@@ -703,6 +703,14 @@ class _Repeat:
                 return name, result
         return None
 
+    @staticmethod
+    def _fields(first: JsonDict | None, second: JsonDict | None, point: str) -> list[str] | None:
+        """The fields of the other state that differ between two runs at a point."""
+        ours, theirs = _field(first, point, "state_fields"), _field(second, point, "state_fields")
+        if not isinstance(ours, dict) or not isinstance(theirs, dict):
+            return None
+        return sorted(key for key in {*ours, *theirs} if ours.get(key) != theirs.get(key))
+
     def _compare(self, name: str, checks: dict[str, bool | None], **more: object) -> None:
         """Record one comparison as a line of its own, and say it."""
         session = self.session
@@ -716,6 +724,10 @@ class _Repeat:
             for key, value in checks.items()
         )
         session.say(f"  {words:<12} {name}: {detail}")
+        for label, fields in more.items():
+            if label.startswith("other_state_fields") and isinstance(fields, list) and fields:
+                where = label.removeprefix("other_state_fields_that_differ_").replace("_", " ")
+                session.say(f"    other state, {where}: {', '.join(fields)}")
 
     # Running
 
@@ -746,10 +758,9 @@ class _Repeat:
         if self.part == 2:
             self._refuse_to_start()
         # A checkpoint in the scratch folder is gone with its runtime. If a
-        # task that reads it is still to run and it is not there, the runs
-        # that make it (part 1) or the fetch (part 2) are done again.
-        makers = ("det-a", "plain-a") if self.part == 1 else ("download",)
-        maker_keys = {repeat_key(self.part, name) for name in makers}
+        # task that reads it is still to run and it is not there, this is
+        # another runtime than the one that began the part, and the whole
+        # part is done again: a part's lines must all be one machine's.
         readers = [
             task["key"]
             for task in self.tasks
@@ -759,12 +770,17 @@ class _Repeat:
         ]
         missing = not (self.scratch / REPEAT_LOCAL_STORE).is_dir()
         again = missing and any(key not in session.done for key in readers)
+        if again and any(task["key"] in session.done for task in self.tasks):
+            session.say(
+                "  this runtime holds no checkpoint of the trial, so the part is run "
+                "again from its start: its lines must all come from one machine"
+            )
         for task in self.tasks:
             if task.get("action") == "remove" and session.stopped is not None:
                 # The checkpoint stays in the store for the session that finishes the part.
                 session.report.not_reached.append(task["key"])
                 continue
-            session.attempt(task, again=again and task["key"] in maker_keys)
+            session.attempt(task, again=again)
 
     # Comparing
 
@@ -792,6 +808,8 @@ class _Repeat:
                 **_state(_at(first, "end"), _at(second, "end"), "at the end"),
             },
             first_step_that_differs=where,
+            other_state_fields_that_differ_at_the_save_point=self._fields(first, second, "middle"),
+            other_state_fields_that_differ_at_the_end=self._fields(first, second, "end"),
             **more,
         )
 
@@ -819,6 +837,8 @@ class _Repeat:
                 **_state(_at(saved, "end"), _at(resumed, "end"), "at the end"),
             },
             first_step_that_differs=None if where is None else self.repeat.save_at + where,
+            other_state_fields_that_differ_at_the_save_point=self._fields(saved, resumed, "middle"),
+            other_state_fields_that_differ_at_the_end=self._fields(saved, resumed, "end"),
         )
 
     def _forward(self, name: str, saved: JsonDict | None, forward: JsonDict | None) -> None:

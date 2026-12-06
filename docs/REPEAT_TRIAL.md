@@ -73,6 +73,8 @@ result.
 | A run repeats on one machine and after a resume, and not on the second machine | Bit-identity can test a resume inside one runtime only. A relay crosses runtimes, so the steps after a hand-over still need a bound |
 | A run repeats on the second machine too | The acceptance test on a GPU can ask for what the CPU test asks: a relayed run identical to an uninterrupted one, in deterministic mode, in bf16, through the real store. One pair of machines is not every machine: the driver and library versions are recorded with each session |
 | The normal-mode forward loss is identical on the two machines | The check of the forward loss after a load, kept on in real runs, may refuse a run when it differs. Until that is seen it only warns (the owner's decision of 6 December 2026) |
+| The state the trainer rebuilt from the checkpoint differs from the state that was saved, in any mode | A fault in saving or restoring, not noise: a load involves no arithmetic. The line names the part, and for the rest of the state the fields. It is found and fixed before anything else is built |
+| The normal-mode forward loss differs from the deterministic run's value, on one machine | Nothing about a resume. The two modes may use different kernels for the same weights. It only says that a loss from one mode is not to be compared with a loss from the other |
 | The normal-mode pair is identical on one machine | Unexpected on a GPU. The rehearsal's difference then has another cause than the kernels, and that is looked for before anything else |
 | Both sessions were given the same card | The second session shows less: the command says so. It is run again on another runtime if the units allow |
 
@@ -88,6 +90,9 @@ What it is for:
 
 - which operations PyTorch refuses on CUDA at all;
 - that the checkpoint crosses the real store and is removed from it;
+- that the results file still arrives in the browser when the last cell
+  ends the runtime straight after the download was asked for. It is in the
+  store either way;
 - that the notebook's last cell ends its own runtime. The call it uses,
   `runtime.unassign()`, was found in a forum post and in no documentation of
   Colab's. **Until it has worked on the T4, do not rely on it:** end each
@@ -104,7 +109,7 @@ What it is for:
 | 4 | Send the results file and the balances back | — | 0 |
 
 The command stops by itself before the trial as a whole would pass
-`MAX_UNITS`, 2 by default, and before a session would pass 20 minutes in the
+`MAX_UNITS`, 2 by default, and before a session would pass 30 minutes in the
 command. What it did not reach it runs when the same cell is run again.
 
 ### Every session
@@ -140,8 +145,10 @@ command. What it did not reach it runs when the same cell is run again.
 prints `both sessions ran on the SAME card`; it cannot ask for another.
 
 **If a session is cut off**, connect again and run all with the same
-settings. What is recorded is skipped. A checkpoint that was only on the
-lost runtime's disk is made again.
+settings. In the same runtime, what is recorded is skipped. In a new
+runtime the part starts again from its first task, because the lost
+runtime's checkpoint is gone and a part's lines must all come from one
+machine. So a part cut off late costs the part again.
 
 **If part 2 never runs**, the trial's checkpoint stays in the store under
 `runs/probe-repeat/`: 2.79 GiB. Run part 2, or remove it by hand and squash
