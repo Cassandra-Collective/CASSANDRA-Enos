@@ -201,11 +201,15 @@ class HubStorage:
         folders = sorted({key.rpartition("/")[0] for key in keys})
 
         def listing(head: str) -> list[str]:
+            # A set: a folder's listing holds the folders under it, so a key in
+            # a folder inside another of ``folders`` is listed more than once.
             return sorted(
-                item.path
-                for folder in folders
-                for item in self._hub.files(folder, revision=head)
-                if item.path in keys
+                {
+                    item.path
+                    for folder in folders
+                    for item in self._hub.files(folder, revision=head)
+                    if item.path in keys
+                }
             )
 
         return self._at_head(listing)
