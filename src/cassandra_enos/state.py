@@ -7,6 +7,7 @@ Nothing here uses pickle.
 """
 
 import base64
+import hashlib
 import json
 import random
 from pathlib import Path
@@ -53,6 +54,25 @@ def tensors_to_file(tensors: dict[str, Tensor], path: Path) -> None:
 def file_to_tensors(path: Path) -> dict[str, Tensor]:
     """Read a safetensors file. The format holds only tensors, never code (NFR-09)."""
     return _load_tensors_file(path)
+
+
+def tensor_digest(tensors: dict[str, Tensor]) -> str:
+    """SHA-256 of named tensors: every name, type, shape and byte, in name order.
+
+    Two sets of tensors have one digest only if they are the same bit for
+    bit. It does not depend on how a file would lay them out, so it can be
+    taken from live state before anything is written.
+    """
+    digest = hashlib.sha256()
+    for name in sorted(tensors):
+        tensor = tensors[name].detach().cpu().contiguous()
+        header = f"{name}|{tensor.dtype}|{tuple(tensor.shape)}|"
+        digest.update(header.encode("utf-8"))
+        if tensor.numel():
+            # A view of the tensor's own bytes, whatever its type.
+            digest.update(tensor.reshape(-1).view(torch.uint8).numpy().data)
+        digest.update(b";")
+    return digest.hexdigest()
 
 
 def json_to_bytes(value: JsonDict) -> bytes:

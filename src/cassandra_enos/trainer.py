@@ -10,6 +10,7 @@ Where checkpoints are stored is not the trainer's concern. It hands a
 the storage interface.
 """
 
+import hashlib
 import math
 import random
 from collections.abc import Callable
@@ -44,6 +45,7 @@ from cassandra_enos.state import (
     json_to_bytes,
     pack_optimizer,
     restore_rng,
+    tensor_digest,
     tensors_to_bytes,
     unpack_optimizer,
 )
@@ -96,6 +98,22 @@ class Snapshot:
             "state.json": json_to_bytes(self.state),
         }
 
+    def digest(self) -> dict[str, str]:
+        """SHA-256 of each part of the state, and of the three together.
+
+        Two snapshots have the same digests only if a run continued from
+        either would start from the same bits: the weights, the
+        optimizers' state, and the step, data position, random-number
+        state and the rest of ``state``.
+        """
+        parts = {
+            "weights": tensor_digest(self.weights),
+            "optimizer": tensor_digest(self.optimizer),
+            "state": hashlib.sha256(json_to_bytes(self.state)).hexdigest(),
+        }
+        joined = "|".join(f"{name}={parts[name]}" for name in sorted(parts))
+        return {**parts, "all": hashlib.sha256(joined.encode("ascii")).hexdigest()}
+
     @classmethod
     def from_files(cls, files: dict[str, bytes]) -> "Snapshot":
         return cls(
@@ -135,8 +153,18 @@ class Trainer:
         compile_model: bool = False,
         stream_factory: StreamFactory | None = None,
         step_timer: StepTimer | None = None,
+        deterministic: bool = False,
     ) -> None:
         """``setup`` is a run's, from ``prepare_run``, for every run.
+
+        ``deterministic`` turns on PyTorch's deterministic algorithms. It
+        is off by default and no command sets it: it exists for the trial
+        of 6 December 2026. The switch is PyTorch's and belongs to the
+        whole process, so it stays on after this trainer is gone, and an
+        operation with no deterministic form then raises an error that
+        names it. On a GPU some operations also need the variable
+        ``CUBLAS_WORKSPACE_CONFIG`` set before CUDA starts; PyTorch says
+        so in its own error if it is missing.
 
         ``stream_factory`` and ``step_timer`` are for the shape probe and are
         off by default. A stream factory replaces the dataset as the source
@@ -150,6 +178,9 @@ class Trainer:
         self.metrics: MetricsSink = metrics or ConsoleSink()
         self.device = setup.device
         self.precision = setup.precision
+        self.deterministic = deterministic
+        if deterministic:
+            torch.use_deterministic_algorithms(True)
 
         # The model is always initialised on the CPU from the seed, so the
         # starting weights do not depend on the GPU type.
