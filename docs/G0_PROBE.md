@@ -127,6 +127,10 @@ since 5 December 2026, so the setting stays as it is.
 
 ### Step 1: the smoke run on a free T4
 
+*Added on 6 December 2026: the T4 was free when this step ran, because the
+account had no balance. With a balance Colab charges a T4 too, about 1.32
+units an hour (seen once, 6 December 2026).*
+
 Before any unit is spent. It shows that the install works on Colab and that
 the probe's code runs on a GPU at all.
 

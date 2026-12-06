@@ -81,9 +81,28 @@ result.
 The trial also prints the speed of both modes, which is what deterministic
 mode would cost a test that used it.
 
-## Before the first unit: a smoke run on a free T4
+## Before the L4: a smoke run on a T4
 
-Both parts run on a free T4 with `SMOKE = True`, at no cost. A T4 computes in
+**The smoke run ran on 6 December 2026,** both parts, with no error; see
+`docs/implementations/2026-12-06-deterministic-trial-smoke-run.md`. What it
+taught about running a session is in the four points below. It does not
+need to be run again before the L4 sessions.
+
+1. **A T4 is not free on an account with a balance.** Colab showed about
+   1.32 units an hour for it, and both parts cost 0.50 units. This sheet
+   had called it free.
+2. **The last cell ends the runtime.** `runtime.unassign()` worked both
+   times. `END_RUNTIME = True` can be relied on, within what it covers.
+3. **The results file does not reach the browser when the runtime ends
+   itself.** The download is asked for and the runtime is gone before the
+   file is. It is in the store: fetch `probe/repeat/results.jsonl` from the
+   repository's page after the session.
+4. **Grant the notebook the secret before *Run all*.** Open the key icon
+   on the left and switch on *Notebook access* for `HF_TOKEN`. On the first
+   run Colab's question about it timed out, the cell failed, and the last
+   cell never ran: the runtime stayed connected.
+
+Both parts run on a T4 with `SMOKE = True`. A T4 computes in
 fp16 and the smoke run is ten steps at a smaller micro-batch, so **nothing it
 shows is about bf16 or about an L4**, and none of its lines is a measurement.
 What it is for:
@@ -103,7 +122,7 @@ What it is for:
 | Step | What | Time | Units |
 | --- | --- | --- | --- |
 | 0 | The trial's code is on `main`, and its commit hash is written down | — | 0 |
-| 1 | Smoke run on a free T4: part 1, then part 2 on a new runtime | about 10 minutes each (estimate) | 0 |
+| 1 | Smoke run on a T4: part 1, then part 2 on a new runtime. **Done on 6 December 2026** | 10.9 and 7.7 minutes in the command, about 15 and 11 connected | 0.50 by the balance, at about 1.32 an hour |
 | 2 | Part 1 on an L4 | about 15 minutes with the install (estimate) | about 0.7 (estimate, at 2.73 an hour) |
 | 3 | Part 2 on an L4, a new runtime | about 12 minutes with the install (estimate) | about 0.6 (estimate) |
 | 4 | Send the results file and the balances back | — | 0 |
@@ -122,9 +141,9 @@ command. What it did not reach it runs when the same cell is run again.
    memory (15 GB for a T4, 22.5 GB for an L4) and the usage rate. Write down
    the balance.
 4. In the settings cell: `EXPECT_GPU`, `PART`, `ACCOUNT_LABEL`, `BURN_RATE`
-   (the rate the panel shows; 0.0 on the free T4), `SMOKE` (True on the T4
-   only), `REVISION` (the commit hash of step 0, the same in both sessions),
-   and `END_RUNTIME` (True once it has worked on the T4).
+   (the rate the panel shows; 0.0 only where it shows none), `SMOKE` (True
+   on the T4 only), `REVISION` (the commit hash of step 0, the same in both
+   sessions), and `END_RUNTIME = True`.
 5. *Runtime → Run all*. Colab asks once whether the notebook may read the
    `HF_TOKEN` secret.
 6. When the command's summary has printed, the session is finished. It names

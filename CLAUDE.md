@@ -589,9 +589,37 @@ code and its comparisons, and says nothing about a GPU. That was on a
 Windows laptop, and on Linux in the pull request's CI: 899 passed and
 none skipped in 2 minutes 11 seconds (measured once, GitHub's
 ubuntu-24.04 runner, Python 3.12.3, 6 December 2026). Next, on Colab,
-by the owner: both parts as a smoke run on a free T4, then part 1 and
+by the owner: both parts as a smoke run on a T4, then part 1 and
 part 2 on two L4 runtimes, about 1.3 units in all (estimate). The run
 sheet says, before anything runs, what each outcome leads to.
+
+**The trial's smoke run ran on 6 December 2026,** both parts, on two T4
+runtimes, with no error; see
+`docs/implementations/2026-12-06-deterministic-trial-smoke-run.md`. A
+smoke run measures nothing: it was ten steps in fp16 at micro-batch 4.
+Seen once each, PyTorch 2.10.0+cu128, commit `a3216fd`:
+
+- PyTorch refused no operation in deterministic mode. The listing run
+  named one thing that is nondeterministic in normal mode: the backward
+  pass of memory-efficient attention.
+- In deterministic mode everything was identical bit for bit: twice on
+  one T4, after a resume in a new process, from the seed on a second T4
+  (another card by the driver's id), and resumed there from the first
+  one's checkpoint. Two normal-mode runs of one seed differed within ten
+  steps, as they should.
+- The forward loss of a loaded checkpoint was identical on the two
+  machines in normal mode too.
+- The checkpoint crossed the real store (136 seconds up, 143 down) and
+  was removed, by the removal task's line. The squash was not seen: it
+  is in the results file, which nobody has read yet.
+- **A T4 is not free on an account with a balance:** about 1.32 units an
+  hour. The smoke run cost 0.50 units; the balance was 83.81 after it.
+- `runtime.unassign()` works: the notebook's last cell ended the runtime
+  both times. But the results file does not reach the browser then, and
+  a cell that fails earlier leaves the runtime connected: it happened
+  once, when Colab's question about the `HF_TOKEN` secret timed out.
+- Not shown: anything in bf16 or on an L4. That is the two L4 sessions,
+  which have not run.
 
 **After the results file comes back**, three things are owed, and none can
 be written before: the G0 report (measured memory against the estimate at
