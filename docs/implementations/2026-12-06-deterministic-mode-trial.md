@@ -240,7 +240,12 @@ Windows 11, Python 3.12, PyTorch 2.10.0+cpu, 6 December 2026, the tiny model
 | The whole command with real child processes, both parts | By hand, once: `enos probe --grid repeat-tiny --part 1` and `--part 2` with a folder as the store. Every comparison identical; the run's folder gone from the store afterwards. Not in the suite: 18 child processes take about two minutes |
 
 To run them: `uv run pytest tests/test_probe_repeat.py tests/test_colab.py`.
-Everything CI runs: `bash scripts/check.sh`.
+Everything CI runs: `bash scripts/check.sh`. On the final tree it gave 897
+passed and 2 skipped in 8 minutes 25 seconds (measured once, on this laptop,
+6 December 2026). The two skipped tests compile a model and need a C++
+compiler the laptop does not have on its path. The suite's limit is ten
+minutes; before this piece the same check took 7 minutes 19 seconds here, and
+1 minute 56 seconds on CI's Linux runner.
 
 **Not verified:**
 
