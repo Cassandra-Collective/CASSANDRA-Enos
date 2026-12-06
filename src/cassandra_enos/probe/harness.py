@@ -27,6 +27,7 @@ was connected before and after. The balance Colab shows is the real figure.
 """
 
 import json
+import os
 import re
 import secrets
 import subprocess
@@ -40,6 +41,8 @@ from cassandra_enos.accounts import validate_account_label
 from cassandra_enos.clock import Clock, SystemClock
 from cassandra_enos.probe.plan import (
     MODES,
+    PARTS,
+    REPEAT_LOCAL_STORE,
     JsonDict,
     Mode,
     Plan,
@@ -54,6 +57,9 @@ from cassandra_enos.probe.plan import (
     first_contact_task,
     mode_for_card,
     reload_task,
+    repeat_key,
+    repeat_run_name,
+    repeat_tasks,
 )
 from cassandra_enos.probe.results import RESULTS_SCHEMA, ResultsFile, done_tasks
 from cassandra_enos.provenance import CodeState, read_code_state, require_clean
@@ -124,6 +130,10 @@ class ProbeOptions:
     simulate_oom_from: int | None = None
     task_timeout_minutes: float = DEFAULT_TASK_TIMEOUT_MINUTES
     session: str | None = None
+    # A repeat trial only: which of its two sessions this is, and the name
+    # of the store its checkpoint crosses, as a child process can open it.
+    part: int | None = None
+    store_name: str | None = None
 
 
 @dataclass
@@ -176,6 +186,9 @@ class SubprocessRunner:
         result_path = folder / f"{stem}.result.json"
         result_path.unlink(missing_ok=True)
         task_path.write_text(json.dumps(task), encoding="utf-8")
+        # What the task asks to find in its environment, set before the
+        # child starts: this process never starts CUDA, the child does.
+        environment = {**os.environ, **task.get("environment", {})}
         command = [
             self._python, "-m", "cassandra_enos.probe.worker",
             "--task", str(task_path),
@@ -191,6 +204,7 @@ class SubprocessRunner:
                 errors="replace",
                 timeout=self._timeout,
                 check=False,
+                env=environment,
             )
         except subprocess.TimeoutExpired as error:
             raise TaskError(
@@ -225,6 +239,13 @@ def _choose_mode(options: ProbeOptions, env: JsonDict) -> Mode:
             )
     if mode == "smoke" and env["device_kind"] != "cuda":
         raise ProbeError("the smoke plan is a trial on a GPU, and this runtime has none")
+    if mode == "repeat" and (env["device_kind"] != "cuda" or not native):
+        raise ProbeError(
+            "the repeat trial measures a GPU with native bf16, and this runtime's "
+            f"{gpu_type} is not one. On another GPU, --grid repeat-smoke tries the software"
+        )
+    if mode == "repeat-smoke" and env["device_kind"] != "cuda":
+        raise ProbeError("repeat-smoke is a trial on a GPU, and this runtime has none")
     return mode
 
 
@@ -279,6 +300,7 @@ class _Session:
         self.clock = clock
         self.started = started
         self.say = say
+        self.lines = lines
         self.burn_rate = float(options.burn_rate or 0.0)
         stamp = datetime.fromtimestamp(clock.now(), UTC).strftime("%Y%m%dT%H%M%SZ")
         # The time, and a few random characters: two sessions never share an
@@ -452,6 +474,8 @@ class _Session:
             return f"{ERRORS_IN_A_ROW} tasks in a row ended in an error"
         if self.stopped == "first_contact":
             return "the first contact was not in order"
+        if self.stopped == "no_first_part":
+            return "part 1 of the trial is not in the results file"
         return str(self.stopped)
 
 
@@ -492,6 +516,17 @@ def _describe_line(line: JsonDict) -> str:
             f"{status:<9} {key}: {_gib((result.get('checkpoint_bytes') or {}).get('total'))} "
             f"saved in {_number(result.get('save_seconds'), ' s')}"
         )
+    if status == "not_deterministic":
+        first = str(result.get("message", "")).splitlines()[:1] or [""]
+        return f"REFUSED   {key}: {first[0][:200]}"
+    if line["kind"] == "repeat_run":
+        speed = result.get("tokens_per_second")
+        return (
+            f"{status:<9} {key}: {len(result.get('losses_hex', []))} steps, "
+            f"{'n/a' if speed is None else format(speed, ',.0f')} tokens/s ({seconds:.0f} s)"
+        )
+    if line["kind"] == "repeat_store":
+        return f"{status:<9} {key}: {_number(result.get('seconds'), ' s')}"
     return f"{status:<9} {key}"
 
 
@@ -566,6 +601,301 @@ def _compiled(session: _Session) -> None:
             f"speed; first step {ours['warmup_step_seconds'][0]:.0f} s against "
             f"{theirs['warmup_step_seconds'][0]:.0f} s"
         )
+
+
+# The trial of deterministic mode
+
+
+def _first_difference(ours: list[str], theirs: list[str]) -> int | None:
+    """The first place two lists of exact losses differ, counted from 1, or None."""
+    for index, (mine, other) in enumerate(zip(ours, theirs, strict=False), start=1):
+        if mine != other:
+            return index
+    return None if len(ours) == len(theirs) else min(len(ours), len(theirs)) + 1
+
+
+def _same(checks: dict[str, bool | None]) -> str:
+    """One status for several comparisons: all identical, or not, or nothing to compare."""
+    known = [value for value in checks.values() if value is not None]
+    if not known:
+        return "failed"
+    return "ok" if all(known) else "differs"
+
+
+def _ok_result(line: JsonDict | None) -> JsonDict | None:
+    """A task's result if the task ran to its end, else None."""
+    if line is None or line["status"] != "ok":
+        return None
+    result: JsonDict = line["result"]
+    return result
+
+
+def _digest(result: JsonDict | None, point: str) -> str | None:
+    if result is None:
+        return None
+    value: str = result[point]["digest"]["all"]
+    return value
+
+
+def _equal(first: object | None, second: object | None) -> bool | None:
+    return None if first is None or second is None else first == second
+
+
+class _Repeat:
+    """One session of the trial: the tasks, then what they say when set side by side."""
+
+    def __init__(self, session: _Session, storage_name: str) -> None:
+        plan, options = session.plan, session.options
+        assert plan.repeat is not None
+        assert options.part in PARTS
+        self.session = session
+        self.part: int = options.part
+        self.repeat = plan.repeat
+        self.run = repeat_run_name(options.name)
+        self.tasks = repeat_tasks(plan, self.part, store=storage_name, run=self.run)
+        self.scratch = options.scratch / options.name
+
+    def _line(self, name: str, *, part: int | None = None) -> JsonDict | None:
+        return self.session.done.get(repeat_key(part or self.part, name))
+
+    def _result(self, name: str, *, part: int | None = None) -> JsonDict | None:
+        return _ok_result(self._line(name, part=part))
+
+    def _compare(self, name: str, checks: dict[str, bool | None], **more: object) -> None:
+        """Record one comparison as a line of its own, and say it."""
+        session = self.session
+        task = {"kind": "comparison", "key": repeat_key(self.part, f"compare/{name}")}
+        status = _same(checks)
+        line = session.line(task, status, 0.0, result={"checks": checks, **more})
+        session.record(line)
+        words = {"ok": "identical", "differs": "DIFFERS", "failed": "not compared"}[status]
+        detail = ", ".join(
+            f"{key} {'?' if value is None else 'yes' if value else 'NO'}"
+            for key, value in checks.items()
+        )
+        session.say(f"  {words:<12} {name}: {detail}")
+
+    # Running
+
+    def run_tasks(self) -> None:
+        session = self.session
+        if self.part == 2 and self._result("det-a", part=1) is None:
+            session.stopped = "no_first_part"
+            session.say(
+                "  stopping: the results file holds no finished det-a run of part 1 for this "
+                "card. Part 2 compares with it, so part 1 comes first."
+            )
+        # A checkpoint in the scratch folder is gone with its runtime. If a
+        # task that reads it is still to run and it is not there, the run
+        # that makes it (part 1) or the fetch (part 2) is done again.
+        maker = "det-a" if self.part == 1 else "download"
+        readers = [
+            task["key"]
+            for task in self.tasks
+            if task.get("resume")
+            or task["kind"] == "repeat_forward"
+            or task.get("action") == "upload"
+        ]
+        missing = not (self.scratch / REPEAT_LOCAL_STORE).is_dir()
+        again = missing and any(key not in session.done for key in readers)
+        for task in self.tasks:
+            is_maker = task["key"] == repeat_key(self.part, maker)
+            if task.get("action") == "remove" and session.stopped is not None:
+                # The checkpoint stays in the store for the session that finishes the part.
+                session.report.not_reached.append(task["key"])
+                continue
+            session.attempt(task, again=again and is_maker)
+
+    # Comparing
+
+    def compare(self) -> None:
+        self.session.say("comparisons (identical means bit for bit)")
+        if self.part == 1:
+            self._compare_first_part()
+        else:
+            self._compare_across()
+
+    def _pair(
+        self, name: str, first: JsonDict | None, second: JsonDict | None, **more: object
+    ) -> None:
+        """Two runs from the seed: every loss, the state half way and the state at the end."""
+        losses = None
+        where = None
+        if first is not None and second is not None:
+            where = _first_difference(first["losses_hex"], second["losses_hex"])
+            losses = where is None
+        self._compare(
+            name,
+            {
+                "losses": losses,
+                "state at the save point": _equal(
+                    _digest(first, "middle"), _digest(second, "middle")
+                ),
+                "state at the end": _equal(_digest(first, "end"), _digest(second, "end")),
+            },
+            first_step_that_differs=where,
+            **more,
+        )
+
+    def _resume(self, name: str, saved: JsonDict | None, resumed: JsonDict | None) -> None:
+        """A run's second half from the saved state, against the run that saved it."""
+        losses = None
+        where = None
+        if saved is not None and resumed is not None:
+            rest = saved["losses_hex"][self.repeat.save_at :]
+            where = _first_difference(rest, resumed["losses_hex"])
+            losses = where is None
+        middle = None if resumed is None else resumed["middle"]
+        saved_middle = None if saved is None else saved["middle"]
+        self._compare(
+            name,
+            {
+                # Check 1 of the pass rule to come: the state the trainer rebuilt.
+                "state rebuilt from the checkpoint": _equal(
+                    _digest(saved, "middle"), _digest(resumed, "middle")
+                ),
+                # Check 2: the loss on fixed tokens, forward only.
+                "forward loss after the load": _equal(
+                    None if saved_middle is None else saved_middle["forward_loss_hex"],
+                    None if middle is None else middle["forward_loss_hex"],
+                ),
+                "losses of the steps after": losses,
+                "state at the end": _equal(_digest(saved, "end"), _digest(resumed, "end")),
+            },
+            first_step_that_differs=None if where is None else self.repeat.save_at + where,
+        )
+
+    def _forward(self, name: str, saved: JsonDict | None, forward: JsonDict | None) -> None:
+        middle = None if saved is None else saved["middle"]
+        self._compare(
+            name,
+            {
+                "state rebuilt from the checkpoint": _equal(
+                    _digest(saved, "middle"), None if forward is None else forward["digest"]["all"]
+                ),
+                "forward loss": _equal(
+                    None if middle is None else middle["forward_loss_hex"],
+                    None if forward is None else forward["forward_loss_hex"],
+                ),
+                "twice in one process": None
+                if forward is None
+                else bool(forward["repeats_in_this_process"]),
+            },
+        )
+
+    def _compare_first_part(self) -> None:
+        det_a, det_b = self._result("det-a"), self._result("det-b")
+        self._pair("deterministic, twice on this machine", det_a, det_b)
+        self._resume("deterministic, resumed in a new process", det_a, self._result("det-resume"))
+        plain_a, plain_b = self._result("plain-a"), self._result("plain-b")
+        self._pair(
+            "normal mode, twice on this machine (expected to differ on a GPU)",
+            plain_a,
+            plain_b,
+            expected_to_differ=self.session.env["device_kind"] == "cuda",
+        )
+        self._forward("forward loss, deterministic mode", det_a, self._result("forward-det"))
+        self._forward(
+            "forward loss, normal mode, against the deterministic value",
+            det_a,
+            self._result("forward-plain"),
+        )
+        if det_a is not None and plain_a is not None:
+            fast, slow = plain_a.get("tokens_per_second"), det_a.get("tokens_per_second")
+            if fast and slow:
+                self.session.say(
+                    f"  speed: {slow:,.0f} tokens/s in deterministic mode, {fast:,.0f} in normal "
+                    f"mode ({slow / fast:.2f} of it)"
+                )
+
+    def _machine(self) -> None:
+        """Whether the two sessions ran on one card or two, by the driver's own id."""
+        session = self.session
+        first_line = self._line("det-a", part=1)
+        earlier = None
+        if first_line is not None:
+            for line in session.lines:
+                if line["kind"] == "session" and line["session"] == first_line["session"]:
+                    earlier = (line.get("result") or {}).get("gpu_uuid")
+        here = session.env.get("gpu_uuid")
+        same = _equal(earlier, here)
+        task = {"kind": "comparison", "key": repeat_key(self.part, "compare/machine")}
+        status = "failed" if same is None else "ok"
+        session.record(
+            session.line(
+                task, status, 0.0, result={"another_card": None if same is None else not same}
+            )
+        )
+        if same is None:
+            session.say("  the two sessions' cards could not be told apart: no id was recorded")
+        elif same:
+            session.say(
+                "  NOTE: both sessions ran on the SAME card. Across machines, nothing is shown."
+            )
+        else:
+            session.say("  the two sessions ran on two different cards")
+
+    def _compare_across(self) -> None:
+        self._machine()
+        first = self._result("det-a", part=1)
+        self._pair("deterministic, on the two machines", first, self._result("det-a"))
+        download, upload = self._result("download"), self._result("upload", part=1)
+        self._compare(
+            "the checkpoint, through the store",
+            {
+                "state as the first machine saved it": _equal(
+                    None if upload is None else upload["digest"]["all"],
+                    None if download is None else download["digest"]["all"],
+                )
+            },
+        )
+        self._resume(
+            "deterministic, resumed on the second machine", first, self._result("det-resume")
+        )
+        for mode, name in (("deterministic", "forward-det"), ("normal", "forward-plain")):
+            theirs, ours = self._result(name, part=1), self._result(name)
+            self._compare(
+                f"forward loss on the two machines, {mode} mode",
+                {
+                    "forward loss": _equal(
+                        None if theirs is None else theirs["forward_loss_hex"],
+                        None if ours is None else ours["forward_loss_hex"],
+                    ),
+                    "twice in one process": None
+                    if ours is None
+                    else bool(ours["repeats_in_this_process"]),
+                },
+            )
+
+    def refusals(self) -> None:
+        """What PyTorch would not do deterministically, said plainly."""
+        session = self.session
+        listed = self._result("list")
+        if listed is not None:
+            found = listed["not_deterministic"]
+            if found:
+                session.say(
+                    f"  PyTorch named {len(found)} operation(s) with no deterministic form:"
+                )
+                for message in found:
+                    session.say(f"    {message.splitlines()[0][:300]}")
+            else:
+                session.say("  the listing run met no operation without a deterministic form")
+        for task in self.tasks:
+            line = session.done.get(task["key"])
+            if line is not None and line["status"] == "not_deterministic":
+                message = (line.get("result") or {}).get("message", "")
+                session.say(f"  REFUSED in {task['key']}: {message.splitlines()[0][:300]}")
+
+
+def _repeat(session: _Session, storage_name: str) -> None:
+    trial = _Repeat(session, storage_name)
+    session.say(f"the trial of deterministic mode, part {trial.part}")
+    trial.run_tasks()
+    if session.stopped == "no_first_part":
+        return
+    trial.refusals()
+    trial.compare()
 
 
 def _summary(session: _Session) -> None:
@@ -655,6 +985,16 @@ def run_probe(
         )
     if options.simulate_oom_from is not None and plan.purpose != "tiny":
         raise ProbeError("an out-of-memory error can be simulated on the CPU trial only")
+    if plan.repeat is not None:
+        if options.part not in PARTS:
+            raise ProbeError(
+                "a repeat trial runs in two sessions: give --part 1 on the first runtime "
+                "and --part 2 on the second"
+            )
+        if not options.store_name:
+            raise ProbeError("a repeat trial needs the name of the store its checkpoint crosses")
+    elif options.part is not None:
+        raise ProbeError("--part belongs to a repeat trial: name one with --grid")
 
     session = _Session(
         options=options,
@@ -688,6 +1028,10 @@ def run_probe(
         )
     )
 
+    if plan.repeat is not None:
+        _repeat(session, options.store_name or "")
+        return _finish(session, results)
+
     in_order = True
     if plan.first_contact is not None:
         say("part A: first contact")
@@ -709,7 +1053,11 @@ def run_probe(
     if plan.checkpoint is not None:
         say("part B: checkpoint size")
         session.attempt(checkpoint_task(plan))
+    return _finish(session, results)
 
+
+def _finish(session: _Session, results: ResultsFile) -> ProbeReport:
+    """Close a session: the totals, the last write to the store, the summary."""
     report = session.report
     report.stop_reason = session.stopped or "complete"
     report.session_seconds = session.elapsed()

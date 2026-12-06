@@ -35,7 +35,9 @@ from cassandra_enos.relay.storage import Storage, StorageError, VersionConflictE
 
 RESULTS_SCHEMA = 1
 # A task with one of these is done: a rerun does not repeat it.
-FINAL_STATUSES = frozenset({"ok", "fits", "does_not_fit", "differs"})
+# not_deterministic: PyTorch refused an operation in deterministic mode. It is
+# a finding about the card and the model, so a rerun does not try it again.
+FINAL_STATUSES = frozenset({"ok", "fits", "does_not_fit", "differs", "not_deterministic"})
 # A task with one of these is tried again by a rerun.
 RETRIED_STATUSES = frozenset({"error", "failed"})
 REQUIRED_FIELDS = (

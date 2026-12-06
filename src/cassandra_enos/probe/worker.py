@@ -54,6 +54,7 @@ from cassandra_enos.data import (
 )
 from cassandra_enos.device import DeviceInfo, autocast, detect_device
 from cassandra_enos.metrics import ListSink
+from cassandra_enos.probe import repeat
 from cassandra_enos.probe.plan import JsonDict, Shape, cell_config
 from cassandra_enos.provenance import CodeState
 from cassandra_enos.pyguard import python_refusal
@@ -165,13 +166,13 @@ def _cudnn_version() -> int | None:
     return None if version is None else int(version)
 
 
-def _nvidia_smi() -> str | None:
+def _nvidia_smi(query: str = "name,driver_version,memory.total") -> str | None:
     """What the driver says about the card, or None where there is no driver."""
     if shutil.which("nvidia-smi") is None:
         return None
     try:
         result = subprocess.run(
-            ["nvidia-smi", "--query-gpu=name,driver_version,memory.total", "--format=csv,noheader"],
+            ["nvidia-smi", f"--query-gpu={query}", "--format=csv,noheader"],
             capture_output=True,
             text=True,
             timeout=30,
@@ -211,6 +212,9 @@ def environment(context: Context, scratch: Path) -> JsonDict:
         "uptime_seconds": _uptime_seconds(),
         "scratch_free_bytes": shutil.disk_usage(scratch).free,
         "nvidia_smi": _nvidia_smi(),
+        # Which machine this is: two sessions on one card type may or may
+        # not have been given the same card.
+        "gpu_uuid": _nvidia_smi("uuid"),
     }
 
 
@@ -708,6 +712,14 @@ def run_task(task: JsonDict, scratch: Path, context: Context | None = None) -> J
         return reload(task, context, scratch)
     if kind == "checkpoint":
         return checkpoint(task, context, scratch)
+    if kind == "repeat_list":
+        return repeat.repeat_list(task, context, scratch)
+    if kind == "repeat_run":
+        return repeat.repeat_run(task, context, scratch)
+    if kind == "repeat_forward":
+        return repeat.repeat_forward(task, context, scratch)
+    if kind == "repeat_store":
+        return repeat.repeat_store(task, context, scratch)
     raise ValueError(f"unknown probe task {kind!r}")
 
 
