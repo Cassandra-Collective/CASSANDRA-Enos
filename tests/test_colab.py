@@ -637,9 +637,9 @@ def test_the_trial_notebook_runs_one_part_and_can_end_its_own_runtime() -> None:
     # The cell before the last one cannot stop the notebook on a missing file,
     # which would leave the runtime connected.
     download = [line.strip() for line in cells[-2]]
-    assert "if os.path.exists(RESULTS_FILE):" in download
+    assert "if Path(RESULTS_FILE).exists():" in download
     assert "files.download(RESULTS_FILE)" in download
-    assert download.index("if os.path.exists(RESULTS_FILE):") < download.index(
+    assert download.index("if Path(RESULTS_FILE).exists():") < download.index(
         "files.download(RESULTS_FILE)"
     )
     # The runtime is ended by the last cell, after everything else, and only when asked.
