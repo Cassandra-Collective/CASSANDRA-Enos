@@ -245,7 +245,11 @@ passed and 2 skipped in 8 minutes 25 seconds (measured once, on this laptop,
 6 December 2026). The two skipped tests compile a model and need a C++
 compiler the laptop does not have on its path. The suite's limit is ten
 minutes; before this piece the same check took 7 minutes 19 seconds here, and
-1 minute 56 seconds on CI's Linux runner.
+1 minute 56 seconds on CI's Linux runner. In this piece's pull request CI
+gave 899 passed and none skipped in 2 minutes 11 seconds (measured once,
+GitHub's ubuntu-24.04 runner, Python 3.12.3, 6 December 2026): the two tests
+that compile a model run there. That is a CPU on GitHub's runner, not a
+Colab runtime and not a GPU.
 
 **Not verified:**
 

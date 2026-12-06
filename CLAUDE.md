@@ -579,13 +579,16 @@ length are settled in that second piece's plan. Until the second piece is
 built and accepted, `docs/RELAY_ACCEPTANCE.md` describes a test that is
 not to be run.
 
-**The trial of deterministic mode is built, on the branch
-`deterministic-trial`, and waits for the owner's review;** see
+**The trial of deterministic mode is built, and the owner merged its pull
+request into `main`** on 6 December 2026; see
 `docs/implementations/2026-12-06-deterministic-mode-trial.md`. The run
 sheet is `docs/REPEAT_TRIAL.md` and the notebook is
 `notebooks/repeat_trial.ipynb`. It ran on a CPU with the tiny model only,
 where every run repeats whatever the mode: that validates the trial's
-code and its comparisons, and says nothing about a GPU. Next, on Colab,
+code and its comparisons, and says nothing about a GPU. That was on a
+Windows laptop, and on Linux in the pull request's CI: 899 passed and
+none skipped in 2 minutes 11 seconds (measured once, GitHub's
+ubuntu-24.04 runner, Python 3.12.3, 6 December 2026). Next, on Colab,
 by the owner: both parts as a smoke run on a free T4, then part 1 and
 part 2 on two L4 runtimes, about 1.3 units in all (estimate). The run
 sheet says, before anything runs, what each outcome leads to.
