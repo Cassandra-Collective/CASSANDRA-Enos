@@ -194,6 +194,9 @@ The job is to make them runnable and to say exactly how to run them.
 | SRS wording of the piece "unblock the relay test" | The owner accepted FR-MOD-09, NFR-04 and FR-RLY-16 to 18 as drafted, on 5 December 2026. FR-RLY-17 keeps its ID and is now optional, a "should" |
 | The card check | In the first cell of each notebook, before the install, with `nvidia-smi`. Not in the commands. Decided by the owner on 5 December 2026, from three options |
 | After the rehearsal's first try | Settle the acceptance test's design first: no paid session until the owner has decided what the test compares. The engineer drafts the options with their costs, as a brief that can also go to the expert. Decided by the owner on 6 December 2026, from three options (the others: a short session for the relay's mechanics, and a full rehearsal again). The brief is `docs/implementations/2026-12-06-acceptance-test-design-brief.md` |
+| The acceptance test's pass rule | Exact checks at each hand-over, as the expert advised: the loaded state equals the saved state, the loss on a fixed batch is identical before the save and after the load, and the first steps after a resume agree with the same steps continued, within a bound the test measures. With them: tests that break a resume on purpose and show each check catches it; the state hash and the fixed-batch loss kept on in real runs; and a CPU relay long enough to wrap the data. Final losses are reported and not judged. One departure from the expert: in real runs the fixed-batch loss warns and is recorded, and does not refuse, until it has been measured across two machines. The new words of FR-RLY-16, FR-RLY-18, NFR-01 and NFR-02 are drafted for the owner's acceptance. Until the compile rule of the row after next is built, a compiled gate segment stays refused. Decided by the owner on 6 December 2026, from three options. **Not built** |
+| A trial of deterministic mode | First, as a small piece of its own with its own review: one setting in the trainer, off by default, tested on a CPU; then two short L4 sessions, about 1.5 units (estimate). The first shows whether a run repeats bit for bit on one machine and after a resume; the second, on another machine, whether that holds across sessions, and it measures the fixed-batch loss across machines in normal mode. The owner is told the minute each session finishes and how to end it. Decided by the owner on 6 December 2026, from three options. **Not built** |
+| `torch.compile` for gate runs, the rule that replaces the compiled runs | A comparison of the plain and the compiled loss, and of the gradients tensor by tensor, on one set of weights and one batch, at the start and at a trained checkpoint. Its bound is measured on an L4 first. It replaces the compiled run and the compiled relay in the acceptance record, and the guard stays at every compiled gate segment. G1 is not relied on as the test, which departs from the expert. This withdraws the judging rule of the row "`torch.compile` for gate runs" above. Decided by the owner on 6 December 2026, from three options. **Not built** |
 | The A100 that came unasked | At the start of the rehearsal's session Colab connected an A100 when an L4 was asked for. The owner chose to run G0's reduced probe on it at once, with G0's limit raised from 8 to 10 units for that session, then to end it and go on to the rehearsal on an L4. Decided by the owner on 6 December 2026. It changes no other decision: the mixed-GPU relay stays dropped and the card for G3 is still chosen after G1 and G2 |
 
 ## Where the work stands
@@ -561,9 +564,17 @@ the checks can fail, keep the state hash and the fixed-batch loss on in
 real runs, and make the CPU relay long enough to wrap the data; report the
 final loss and do not judge by it; admit `torch.compile` by comparing loss
 and gradients on one set of weights, with G1 as the real test; shrink the
-acceptance run. The record adds five cautions of the engineer's. None of
-it is a decision until the owner makes it, and each decision is entered in
-the table above. Nothing runs on Colab and no code changes until then.
+acceptance run. The record adds five cautions of the engineer's.
+
+**The owner decided the same day,** and the three decisions are in the
+table above: exact checks at each hand-over as the pass rule; a trial of
+deterministic mode first, in two short L4 sessions; and a comparison of
+loss and gradients as the rule for `torch.compile`. The order of work:
+the trial, as a small piece on the branch `deterministic-trial`; then the
+pass rule, with the new words of the SRS. The acceptance run's data and
+length are settled in that second piece's plan. Until the second piece is
+built and accepted, `docs/RELAY_ACCEPTANCE.md` describes a test that is
+not to be run.
 
 **After the results file comes back**, three things are owed, and none can
 be written before: the G0 report (measured memory against the estimate at
@@ -625,13 +636,13 @@ Still to ask the owner, when it starts to block:
 - Two changes to `relay_acceptance.ipynb`: its check part should not need an
   account label and a burn rate, and the upload progress bars bury the
   report.
-- From the rehearsal's first try, before anything else on Colab: which
-  option of the design brief, or which mix; whether the brief goes to
-  the expert first; whether option 4's short session is worth 0.7 units
-  before the rest is decided; the new words of NFR-01, NFR-02 and
-  FR-RLY-16 to 18 that follow; and the step count and checkpoint
-  interval of `accept`. Still not seen: whether the stop button stops a
-  segment cleanly.
+- After the decisions of 6 December 2026 on the acceptance test: the
+  design of the trial piece; then the new words of NFR-01, NFR-02 and
+  FR-RLY-16 to 18; the acceptance run's data and length (the
+  repository's corpus, a larger one written by the corpus tool, or a
+  generated stream), with the step count and checkpoint interval of
+  `accept`; and the bound of the compile comparison, once measured.
+  Still not seen: whether the stop button stops a segment cleanly.
 
 Notes for whoever builds it:
 
