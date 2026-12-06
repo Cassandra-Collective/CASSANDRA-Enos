@@ -1,0 +1,152 @@
+# Running the trial of deterministic mode
+
+The trial is not a gate and not a training run. It asks one question before
+the relay acceptance test is rebuilt: **can a run on a GPU repeat bit for
+bit?** On one machine, after a resume in a new process, and on another machine
+in another session.
+
+Why it is asked: on 5 December 2026 (UTC) the rehearsal of the acceptance
+test trained seed 0 twice on one L4, and the two runs ended further apart
+than five different seeds. A test that compares final losses cannot tell a
+broken resume from that. The owner decided on 6 December 2026 that the
+acceptance test will rest on exact checks at each hand-over, and that
+PyTorch's deterministic mode is tried first: if a GPU run repeats exactly in
+that mode, the test on a GPU can be what the test on a CPU already is. See
+`docs/implementations/2026-12-06-deterministic-mode-trial.md`.
+
+**Nothing here has run on a GPU.** The trial's code was tried on a CPU with
+the tiny model, where every run repeats whatever the mode. Every time and
+every unit below is an estimate until a session has run.
+
+## What a session runs
+
+The model, the optimizers and the data are the acceptance run's own: the
+`accept` config (depth 12, GPT-2 vocabulary, context 1,024, 8 sequences a
+step, bf16) on the repository's corpus, seed 0, read through the data path
+every run uses. Each task runs in a new process, so each meets an empty GPU
+and PyTorch's switch is set once for it.
+
+| Part 1, the first runtime | What it shows |
+| --- | --- |
+| `list` | Three steps with warnings in place of errors: every operation PyTorch has no deterministic form for |
+| `det-a` | 40 steps in deterministic mode. The whole training state is hashed at step 20 and at step 40, and the state at step 20 is saved as a checkpoint |
+| `det-b` | The same again, in a new process |
+| `det-resume` | The checkpoint loaded in a new process, and steps 21 to 40 trained from it |
+| `plain-a`, `plain-b` | The same pair without deterministic mode. On a GPU they are expected to differ: that shows the comparison can fail |
+| `forward-det`, `forward-plain` | The checkpoint loaded, and its loss on the validation tokens, forward only, in each mode |
+| `upload` | The checkpoint to the store, through the checkpoint code a relay uses: 2.79 GiB |
+
+| Part 2, a new runtime | What it shows |
+| --- | --- |
+| `download` | The checkpoint back from the store |
+| `list`, `det-a` | The run from the seed again, on this machine |
+| `det-resume` | Steps 21 to 40 from the state the first machine saved |
+| `forward-det`, `forward-plain` | That state's forward loss on this machine, in each mode |
+| `remove` | The checkpoint out of the store, and the store's history squashed |
+
+After the tasks the command sets the results side by side and prints one line
+for each comparison: `identical`, `DIFFERS` or `not compared`. "Identical"
+means bit for bit: every step's loss as an exact number, and a SHA-256 over
+every tensor of the weights and the optimizers and over the rest of the
+state.
+
+If PyTorch refuses an operation in deterministic mode, that is a result, not
+an error: the task's line says `REFUSED` and names the operation, and a rerun
+does not try it again.
+
+## What each outcome leads to
+
+Written down before anything runs, so the reading is not fitted to the
+result.
+
+| What the trial shows | What follows |
+| --- | --- |
+| PyTorch refuses an operation of the model or of the optimizer | Deterministic mode is not available for this model as it is. The model is not changed to suit it. The acceptance test is built on the exact checks at a hand-over alone, with a measured bound for the steps after a resume |
+| A run repeats on one machine and after a resume, and not on the second machine | Bit-identity can test a resume inside one runtime only. A relay crosses runtimes, so the steps after a hand-over still need a bound |
+| A run repeats on the second machine too | The acceptance test on a GPU can ask for what the CPU test asks: a relayed run identical to an uninterrupted one, in deterministic mode, in bf16, through the real store. One pair of machines is not every machine: the driver and library versions are recorded with each session |
+| The normal-mode forward loss is identical on the two machines | The check of the forward loss after a load, kept on in real runs, may refuse a run when it differs. Until that is seen it only warns (the owner's decision of 6 December 2026) |
+| The normal-mode pair is identical on one machine | Unexpected on a GPU. The rehearsal's difference then has another cause than the kernels, and that is looked for before anything else |
+| Both sessions were given the same card | The second session shows less: the command says so. It is run again on another runtime if the units allow |
+
+The trial also prints the speed of both modes, which is what deterministic
+mode would cost a test that used it.
+
+## Before the first unit: a smoke run on a free T4
+
+Both parts run on a free T4 with `SMOKE = True`, at no cost. A T4 computes in
+fp16 and the smoke run is ten steps at a smaller micro-batch, so **nothing it
+shows is about bf16 or about an L4**, and none of its lines is a measurement.
+What it is for:
+
+- which operations PyTorch refuses on CUDA at all;
+- that the checkpoint crosses the real store and is removed from it;
+- that the notebook's last cell ends its own runtime. The call it uses,
+  `runtime.unassign()`, was found in a forum post and in no documentation of
+  Colab's. **Until it has worked on the T4, do not rely on it:** end each
+  paid session by hand at the time given below.
+
+## The steps
+
+| Step | What | Time | Units |
+| --- | --- | --- | --- |
+| 0 | The trial's code is on `main`, and its commit hash is written down | — | 0 |
+| 1 | Smoke run on a free T4: part 1, then part 2 on a new runtime | about 10 minutes each (estimate) | 0 |
+| 2 | Part 1 on an L4 | about 15 minutes with the install (estimate) | about 0.7 (estimate, at 2.73 an hour) |
+| 3 | Part 2 on an L4, a new runtime | about 12 minutes with the install (estimate) | about 0.6 (estimate) |
+| 4 | Send the results file and the balances back | — | 0 |
+
+The command stops by itself before the trial as a whole would pass
+`MAX_UNITS`, 2 by default, and before a session would pass 20 minutes in the
+command. What it did not reach it runs when the same cell is run again.
+
+### Every session
+
+1. Open `notebooks/repeat_trial.ipynb` in Colab from `main`. **Never use
+   *Save in GitHub*.**
+2. *Runtime → Change runtime type*: the T4 for step 1, the L4 for steps 2
+   and 3.
+3. Connect, and read the Resources panel before anything runs: the GPU's
+   memory (15 GB for a T4, 22.5 GB for an L4) and the usage rate. Write down
+   the balance.
+4. In the settings cell: `EXPECT_GPU`, `PART`, `ACCOUNT_LABEL`, `BURN_RATE`
+   (the rate the panel shows; 0.0 on the free T4), `SMOKE` (True on the T4
+   only), `REVISION` (the commit hash of step 0, the same in both sessions),
+   and `END_RUNTIME` (True once it has worked on the T4).
+5. *Runtime → Run all*. Colab asks once whether the notebook may read the
+   `HF_TOKEN` secret.
+6. When the command's summary has printed, the session is finished. It names
+   every comparison and says whether the store has the results file.
+7. **End the runtime**: the last cell does it when `END_RUNTIME` is True.
+   Otherwise *Runtime → Disconnect and delete runtime*. Then open *Runtime →
+   Manage sessions*: it must say "No active sessions". Close the tab: a tab
+   left open offers *Reconnect*, which connects a paid card.
+8. Write down the balance again.
+
+**Part 2 is a new runtime.** If Colab hands back the same card, the command
+prints `both sessions ran on the SAME card`; it cannot ask for another.
+
+**If a session is cut off**, connect again and run all with the same
+settings. What is recorded is skipped. A checkpoint that was only on the
+lost runtime's disk is made again.
+
+**If part 2 never runs**, the trial's checkpoint stays in the store under
+`runs/probe-repeat/`: 2.79 GiB. Run part 2, or remove it by hand and squash
+with `enos relay compact`.
+
+### What to send back
+
+1. The results file, `results.jsonl`, from the last session. It holds both
+   sessions' lines, the smoke run's included.
+2. The balance before and after each paid session, and the usage rate shown.
+3. Whether the last cell ended the runtime, on the T4 and on the L4.
+4. The printed output of any cell that failed before the command started.
+   Leave out any line that shows an account name or an email address.
+
+Do not commit the results file or a notebook with outputs.
+
+## What the trial does not show
+
+- Anything about `torch.compile`: every run here is the plain model.
+- Whether a run of 1,200 steps repeats: these are 40.
+- More than one pair of machines, or another card type.
+- Whether a relay of four sessions works. That is the acceptance test's.
