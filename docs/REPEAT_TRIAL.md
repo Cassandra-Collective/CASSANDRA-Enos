@@ -31,8 +31,8 @@ and PyTorch's switch is set once for it.
 | `list` | Three steps with warnings in place of errors: every operation PyTorch has no deterministic form for |
 | `det-a` | 40 steps in deterministic mode. The whole training state is hashed at step 20 and at step 40, and the state at step 20 is saved as a checkpoint |
 | `det-b` | The same again, in a new process |
-| `det-resume` | The checkpoint loaded in a new process, and steps 21 to 40 trained from it |
 | `plain-a`, `plain-b` | The same pair without deterministic mode. On a GPU they are expected to differ: that shows the comparison can fail |
+| `det-resume` | The checkpoint loaded in a new process, and steps 21 to 40 trained from it |
 | `forward-det`, `forward-plain` | The checkpoint loaded, and its loss on the validation tokens, forward only, in each mode |
 | `upload` | The checkpoint to the store, through the checkpoint code a relay uses: 2.79 GiB |
 
@@ -52,7 +52,15 @@ state.
 
 If PyTorch refuses an operation in deterministic mode, that is a result, not
 an error: the task's line says `REFUSED` and names the operation, and a rerun
-does not try it again.
+does not try it again. The rest of the trial still runs: the normal-mode
+run's state at step 20 becomes the checkpoint, so the forward loss in normal
+mode is still measured on both machines.
+
+A state is compared in three parts: the weights, the optimizers' tensors,
+and the rest (the step, the data position, the random-number state, and the
+code's commit). Because the commit is in it, **both sessions must run the
+same commit**: the notebook takes a full commit hash and no branch, and part 2
+refuses to start on another commit than part 1's.
 
 ## What each outcome leads to
 
@@ -120,6 +128,12 @@ command. What it did not reach it runs when the same cell is run again.
    Otherwise *Runtime → Disconnect and delete runtime*. Then open *Runtime →
    Manage sessions*: it must say "No active sessions". Close the tab: a tab
    left open offers *Reconnect*, which connects a paid card.
+   **`END_RUNTIME` does not cover a notebook that stopped early.** *Run all*
+   stops at the first cell that fails: a setting left empty, a card that is
+   not the one chosen, a secret the notebook was not allowed to read. The
+   last cell then never runs, and the runtime stays connected and charged.
+   So look at the page a minute after *Run all*: if the command is not
+   printing tasks, end the runtime by hand.
 8. Write down the balance again.
 
 **Part 2 is a new runtime.** If Colab hands back the same card, the command

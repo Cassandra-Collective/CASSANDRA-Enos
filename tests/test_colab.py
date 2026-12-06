@@ -630,7 +630,18 @@ def test_the_trial_notebook_runs_one_part_and_can_end_its_own_runtime() -> None:
     assert "SMOKE = False" in lines
     assert 'GRID = "repeat-smoke" if SMOKE else "repeat"' in lines
     assert any("SMOKE or BURN_RATE > 0" in line for line in lines)
-    assert 'files.download("/content/CASSANDRA-Enos/local/probe/repeat/results.jsonl")' in lines
+    assert 'RESULTS_FILE = "/content/CASSANDRA-Enos/local/probe/repeat/results.jsonl"' in lines
+    # Both sessions run one commit: a state names its commit, so a branch is refused.
+    assert 'REVISION = ""' in lines
+    assert any(line.startswith("assert len(REVISION) == 40") for line in lines)
+    # The cell before the last one cannot stop the notebook on a missing file,
+    # which would leave the runtime connected.
+    download = [line.strip() for line in cells[-2]]
+    assert "if os.path.exists(RESULTS_FILE):" in download
+    assert "files.download(RESULTS_FILE)" in download
+    assert download.index("if os.path.exists(RESULTS_FILE):") < download.index(
+        "files.download(RESULTS_FILE)"
+    )
     # The runtime is ended by the last cell, after everything else, and only when asked.
     assert "END_RUNTIME = False" in lines
     assert [line.strip() for line in cells[-1]] == [

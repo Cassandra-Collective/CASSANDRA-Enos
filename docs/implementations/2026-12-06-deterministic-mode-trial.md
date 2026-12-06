@@ -47,8 +47,9 @@ run or may only warn.
 | `src/cassandra_enos/probe/worker.py` | Dispatches the four new kinds of task; the environment records the card's id |
 | `src/cassandra_enos/probe/harness.py` | Runs a part of the trial, compares its runs, and gives a child the environment its task asks for |
 | `src/cassandra_enos/probe/results.py` | The status `not_deterministic`, which a rerun does not try again |
+| `src/cassandra_enos/relay/hf.py` | A fault found by the trial's tests: `delete_many` named a file twice when its keys lay in a folder and in a folder under it |
 | `notebooks/repeat_trial.ipynb` | New. One session of the trial; its last cell can end the runtime |
-| `tests/test_probe_repeat.py` | New. 22 tests |
+| `tests/test_probe_repeat.py` | New. 27 tests |
 | `tests/test_colab.py` | The new notebook under the tests every notebook passes, and one of its own |
 | `docs/REPEAT_TRIAL.md` | New. The run sheet, with what each outcome leads to |
 | `docs/TRACEABILITY.md` | NFR-01 and NFR-02: the trial, and what covers it |
@@ -107,6 +108,30 @@ again. Before the strict runs, a listing run trains three steps with
 `warn_only=True`, so one run names every such operation and not only the
 first.
 
+**A refusal does not take the rest of the trial with it.** If PyTorch
+refuses the deterministic run, no checkpoint is saved by it. The normal-mode
+run then saves its own state at step 20, and it runs before the resumed run
+for that reason. The forward loss in normal mode, across two machines,
+needs no deterministic mode and is still measured. A refusal that names
+`CUBLAS_WORKSPACE_CONFIG` is not treated as a finding: it is a fault of the
+setup, recorded as an error and tried again.
+
+**One commit for both sessions.** The state's digest covers the commit the
+code was at, with everything else a checkpoint's `state` holds. So a state
+is compared in three parts, the weights, the optimizers' tensors and the
+rest; the notebook takes a 40-character commit hash and no branch; and part
+2 refuses to start on another commit than part 1's.
+
+**A fault in the Hugging Face store, found on the way.** `HubStorage` lists
+which keys are present with one listing for each folder, and a folder's
+listing is recursive, in the stand-in and in the client code alike. Keys in
+a folder and in a folder under it were therefore listed twice, and
+`delete_many` asked for the same file's removal twice in one commit. The
+relay never did that: it deletes one checkpoint's folder at a time. The
+trial removes a whole run. The listing is now a set. How the real Hub
+treats a commit that names a file twice is not known and no longer
+matters.
+
 **Two sessions, one results file.** Every task's key holds its part, so the
 second session, on the same kind of card, is never skipped for the first
 one's lines. Part 2 refuses to start without part 1's finished run in the
@@ -155,6 +180,7 @@ There are no statistics in the trial: every comparison is equality of bits.
 | The minute and the unit limit for each paid session; a self-ending last cell, tried on the T4 first | The owner, 6 December 2026, from two options |
 | 40 steps with the state saved at step 20; ten and five in the smoke run; three steps in the listing run | The engineer |
 | A normal-mode pair in part 1, so that the comparison is seen to fail on a GPU | The engineer, after review |
+| The normal-mode run saves the checkpoint when the deterministic run is refused; part 2 refuses another commit; a state is compared in three parts | The engineer, after review |
 | The comparisons in the harness, from the results file, each as a line | The engineer |
 | A new notebook, not a setting of `g0_probe.ipynb` | The engineer: that notebook is tested to run one command with no plan named |
 | `open_named_store` moved out of the command | The engineer: a child process opens the store, and must not import the command for it |
@@ -181,6 +207,11 @@ Windows 11, Python 3.12, PyTorch 2.10.0+cpu, 6 December 2026, the tiny model
 | The measured run's config hash is `accept`'s | `::test_the_measured_run_is_the_acceptance_config_itself` (no model is built) |
 | A run, and its second half resumed: state, forward loss and losses identical | `::test_a_run_reports_exact_losses_and_the_state_at_two_points` |
 | A refusal by PyTorch is a result; any other failure an error | `::test_an_operation_pytorch_refuses_is_a_finding` (the error is raised by a stand-in) |
+| With training refused in deterministic mode, both parts still run with the real tasks, no task is an error, and the normal-mode forward loss is compared across the two | `::test_what_pytorch_refuses_does_not_take_the_rest_of_the_trial_with_it` |
+| A refusal that names the cuBLAS variable is an error, not a finding | `::test_a_missing_variable_is_a_fault_of_the_setup_and_not_a_finding` |
+| Upload, download and remove against the stand-in for Hugging Face: one commit for the deletion, the squash, and the results file still written afterwards | `::test_the_checkpoint_crosses_a_store_like_the_hub_and_leaves_it` |
+| Part 2 refuses another commit than part 1's | `::test_the_second_part_is_refused_on_another_commit` |
+| A smoke run's part 2 follows its part 1 on a T4, and a measurement's part 2 does not take it for its own | `::test_a_smoke_run_s_second_part_follows_its_first_on_a_t4` (stand-in results) |
 | The listing run collects what warns | `::test_the_listing_run_names_what_only_warns` (the warning is a stand-in's) |
 | Both parts with the real tasks, the second from another scratch folder, the checkpoint through a folder store and removed from it | `::test_the_whole_trial_on_a_cpu_in_two_sessions` |
 | A lost runtime's checkpoint is made again | `::test_a_new_runtime_makes_the_checkpoint_again` |
@@ -200,9 +231,9 @@ Everything CI runs: `bash scripts/check.sh`.
 - Anything on a GPU: whether any operation is refused, whether a run
   repeats, the speed of either mode, the memory.
 - `CUBLAS_WORKSPACE_CONFIG`: that PyTorch needs it, and the value.
-- The checkpoint through the Hugging Face store. The tests use a folder.
-  The path is `publish_checkpoint` and `load_checkpoint`, which the relay's
-  tests cover against the stand-in for the Hub.
+- The checkpoint through the real Hugging Face store. The tests use a
+  folder and the stand-in for the Hub, with the tiny model's checkpoint and
+  not one of 2.79 GiB.
 - `runtime.unassign()`. No test can call it.
 - The GPU's UUID from `nvidia-smi` on Colab, and whether two sessions get
   two cards.
