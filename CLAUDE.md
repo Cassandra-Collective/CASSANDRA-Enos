@@ -549,8 +549,9 @@ three tests in ten, by simulation, if same-seed noise is like seed
 noise), four options with their costs, and questions for an expert. The
 options: run again as it is; judge the final loss by an interval from
 same-seed runs; exact checks at each hand-over; PyTorch's deterministic
-mode and bit-identity on the GPU. It decides nothing. Nothing runs on
-Colab until the owner has chosen.
+mode and bit-identity on the GPU. It decides nothing. The owner chose on
+6 December 2026 to send it to the expert first. Nothing runs on Colab and
+no code changes until the answer is back and the owner has chosen.
 
 **After the results file comes back**, three things are owed, and none can
 be written before: the G0 report (measured memory against the estimate at
