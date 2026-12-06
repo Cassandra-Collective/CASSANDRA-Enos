@@ -508,6 +508,39 @@ has run on a GPU. Next, on Colab, by the owner: the rehearsal and then the
 relay acceptance test, on L4s, by `docs/RELAY_ACCEPTANCE.md`; then G1's
 preparation.
 
+**The rehearsal's first try ran on 6 December 2026 and was not finished;
+the real test must not start until the owner has decided what it
+compares.** See
+`docs/implementations/2026-12-06-relay-rehearsal-first-try.md`. Measured
+once each, on an NVIDIA L4 in bf16, PyTorch 2.10.0+cu128, commit
+`e5ed1e1`, 21:45 to 23:08 UTC on 5 December 2026:
+
+- The seven uninterrupted runs completed. The session was then lost
+  with Colab's disk, so the relay, the stop button, the compiled relay
+  and the comparison did not run, and no record exists.
+- **The same seed twice differed by more than the five seeds do.** Final
+  validation loss, as the trainer printed it: seeds 0 to 4 from 5.2012
+  to 5.2565, so a tolerance of 0.0553; seed 0 again 5.1300, which is
+  0.1265 from seed 0; seed 0 compiled 5.1116, which is 0.1449 from it.
+  The run sheet says to stop there: the comparison cannot tell a broken
+  relay from noise. At steps 300, 600 and 900 the repeat was within
+  0.03 of seed 0.
+- The validation loss rises through the whole run, 2.8 to 5.2, while the
+  training loss falls to 0.0015: the model learns the corpus by heart,
+  and the test compares what is left.
+- A plain run: about 16,060 tokens a second between checkpoints, 13,580
+  over the segment, 12.18 GiB peak allocated, a little over twelve
+  minutes, three checkpoints and not two. With `torch.compile`: it
+  compiled, 25,550 tokens a second, 7.75 GiB, 0.14 hours.
+- A checkpoint to Colab's disk costs about 37 seconds (estimate).
+- With three checkpoints a plain run, the real test would upload about
+  78 GiB, not the 63 of the run sheet (estimate). The run sheet and
+  `configs/accept.toml` were not changed.
+- The session cost 6.68 units, about 2.8 of them for an hour of an idle
+  L4 after the AI session stopped. The balance was 84.31 when last read.
+- Not done on a GPU: any resumed run, the stop button, `enos eval`,
+  `enos relay accept`.
+
 **After the results file comes back**, three things are owed, and none can
 be written before: the G0 report (measured memory against the estimate at
 every point, the largest micro-batch for each depth, context and card,
@@ -568,12 +601,21 @@ Still to ask the owner, when it starts to block:
 - Two changes to `relay_acceptance.ipynb`: its check part should not need an
   account label and a burn rate, and the upload progress bars bury the
   report.
-- What the rehearsal of the acceptance test showed: tokens per second, memory, the
-  GPU's name, whether the stop button stops cleanly, and whether the same
-  seed twice differs by less than five seeds do.
+- From the rehearsal's first try, before anything else on Colab: what the
+  acceptance test compares and against what (the tolerance, the point
+  of the run, the number of repeats, and whether the `accept` run should
+  end before the model has learnt its corpus by heart); the step count
+  and checkpoint interval of `accept`; and whether a short session for
+  the relay's mechanics alone is worth its units meanwhile. Still not
+  seen: whether the stop button stops a segment cleanly.
 
 Notes for whoever builds it:
 
+- A paid Colab session is not started unless its end does not depend on
+  the AI session: tell the owner when it will be done and how to end it,
+  or let the notebook end its own runtime after the last cell. On
+  6 December 2026 an L4 idled for about an hour after the AI session
+  stopped, and the rehearsal's store went with it.
 - The probe's parent (`probe/harness.py`) must never import PyTorch or
   touch the GPU, and `enos probe` must never initialise CUDA: each configuration is measured by a child that meets an
   empty card. `probe/plan.py` imports no PyTorch either. A change to the
