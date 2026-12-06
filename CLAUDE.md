@@ -193,6 +193,7 @@ The job is to make them runnable and to say exactly how to run them.
 | `torch.compile` for gate runs | Allowed once the relay acceptance test has shown it: the test gains one compiled run from seed 0 and one resumed compiled run, and both must fall within the range of the five uninterrupted seeds, the tolerance of 2 December 2026, with the same-seed difference reported beside it. The expert's test, compiled between two plain runs, was not taken: a run that is exactly as good passes it one time in three. Decided by the owner on 5 December 2026, from three options. **Built** on the branch `unblock-relay-test`: enforced at every compiled gate segment, with no override, as the owner chose from three options |
 | SRS wording of the piece "unblock the relay test" | The owner accepted FR-MOD-09, NFR-04 and FR-RLY-16 to 18 as drafted, on 5 December 2026. FR-RLY-17 keeps its ID and is now optional, a "should" |
 | The card check | In the first cell of each notebook, before the install, with `nvidia-smi`. Not in the commands. Decided by the owner on 5 December 2026, from three options |
+| After the rehearsal's first try | Settle the acceptance test's design first: no paid session until the owner has decided what the test compares. The engineer drafts the options with their costs, as a brief that can also go to the expert. Decided by the owner on 6 December 2026, from three options (the others: a short session for the relay's mechanics, and a full rehearsal again). The brief is `docs/implementations/2026-12-06-acceptance-test-design-brief.md` |
 | The A100 that came unasked | At the start of the rehearsal's session Colab connected an A100 when an L4 was asked for. The owner chose to run G0's reduced probe on it at once, with G0's limit raised from 8 to 10 units for that session, then to end it and go on to the rehearsal on an L4. Decided by the owner on 6 December 2026. It changes no other decision: the mixed-GPU relay stays dropped and the card for G3 is still chosen after G1 and G2 |
 
 ## Where the work stands
@@ -541,6 +542,16 @@ once each, on an NVIDIA L4 in bf16, PyTorch 2.10.0+cu128, commit
 - Not done on a GPU: any resumed run, the stop button, `enos eval`,
   `enos relay accept`.
 
+**A brief on the test's design is written and waits for the owner:**
+`docs/implementations/2026-12-06-acceptance-test-design-brief.md`. It
+gives the findings, how often the present rule fails honest runs (about
+three tests in ten, by simulation, if same-seed noise is like seed
+noise), four options with their costs, and questions for an expert. The
+options: run again as it is; judge the final loss by an interval from
+same-seed runs; exact checks at each hand-over; PyTorch's deterministic
+mode and bit-identity on the GPU. It decides nothing. Nothing runs on
+Colab until the owner has chosen.
+
 **After the results file comes back**, three things are owed, and none can
 be written before: the G0 report (measured memory against the estimate at
 every point, the largest micro-batch for each depth, context and card,
@@ -601,13 +612,13 @@ Still to ask the owner, when it starts to block:
 - Two changes to `relay_acceptance.ipynb`: its check part should not need an
   account label and a burn rate, and the upload progress bars bury the
   report.
-- From the rehearsal's first try, before anything else on Colab: what the
-  acceptance test compares and against what (the tolerance, the point
-  of the run, the number of repeats, and whether the `accept` run should
-  end before the model has learnt its corpus by heart); the step count
-  and checkpoint interval of `accept`; and whether a short session for
-  the relay's mechanics alone is worth its units meanwhile. Still not
-  seen: whether the stop button stops a segment cleanly.
+- From the rehearsal's first try, before anything else on Colab: which
+  option of the design brief, or which mix; whether the brief goes to
+  the expert first; whether option 4's short session is worth 0.7 units
+  before the rest is decided; the new words of NFR-01, NFR-02 and
+  FR-RLY-16 to 18 that follow; and the step count and checkpoint
+  interval of `accept`. Still not seen: whether the stop button stops a
+  segment cleanly.
 
 Notes for whoever builds it:
 

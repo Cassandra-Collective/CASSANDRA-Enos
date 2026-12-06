@@ -56,6 +56,14 @@ Every number below carries a label:
 - On a CPU in fp32, in CI, with a tiny model, the same procedure gives a
   relay that is **bit-identical** to the uninterrupted run. That is the
   evidence that the resume logic is right where exactness is possible.
+  There the two runs of seed 0 are bit-identical too, under two different
+  run names, so a run's name does not enter its result.
+- **NFR-01**, in the specification's words: "Two uninterrupted runs with
+  the same config, seed, commit and GPU type shall reach final validation
+  losses no further apart than the spread between seeds measured at G1."
+  **NFR-02:** "A relayed run shall match an uninterrupted run of the same
+  seed within that same spread." The spread they name is G1's, which does
+  not exist yet; the acceptance test measures a spread of its own.
 
 ## What the rehearsal measured
 
@@ -118,7 +126,7 @@ is an assumption; the rehearsal neither shows it nor rules it out. Then
 | A sixth run falls outside the range of the five | 1 in 3, for any distribution |
 | A sixth run is further from seed 0 than the five's range: **the rule rejects an honest relay** | 13.5% |
 | At least one of the relay, the compiled run and the compiled relay is rejected | 30% |
-| Two new runs of one seed are further apart than the five's range: NFR-01 as it is worded | 16% |
+| Two new runs of one seed are further apart than a range of five seeds: NFR-01's kind of rule | 16% |
 
 So even if the rehearsal's repeat was an ordinary draw, the rule as it
 stands fails an honest test about three times in ten, and the guard it
@@ -147,12 +155,18 @@ on a GPU; "about 1" for one is a guess. The balance is 84.31 units.
   *n* = 5).
 - **What it shows:** that the relay's final loss is where same-seed runs
   land. It rejects an honest run 5% of the time by construction, if the
-  noise is normal.
+  noise is normal. With three runs judged against one interval, the
+  relay, the compiled run and the compiled relay, at least one honest
+  run is rejected 12% of the time (simulation, *n* = 5), against the 30%
+  of the rule as it stands.
 - **What it cannot show:** a fault smaller than several standard
   deviations. With *n* = 5 it catches a shift of 4 standard deviations 78%
-  of the time and of 5, 92%; with *n* = 8, 90% and 98% (simulation). At the
-  0.045 the six plain runs showed, 4 standard deviations is 0.18, or 3.5%
-  of the loss.
+  of the time and of 5, 92%; with *n* = 8, 90% and 98% (simulation).
+- **How large that is, is not known.** The 0.045 of the six plain runs
+  comes from five different seeds and one repeat. The only same-seed
+  evidence is one pair 0.1265 apart, which by itself suggests a standard
+  deviation near 0.09 (estimate: the difference over √2). So "4 standard
+  deviations" is somewhere between 0.18 and 0.36, 3.5% to 7% of the loss.
 - **What it changes:** FR-RLY-16, FR-RLY-18, NFR-01 and NFR-02; the
   comparison and the record (a third schema); the notebook and the run
   sheet. The five different seeds are no longer what judges the relay.
@@ -162,10 +176,17 @@ on a GPU; "about 1" for one is a guess. The balance is 84.31 units.
 ### Option 3: exact checks at each hand-over, and the final loss as a reported figure
 
 The reasoning: a resumed run can differ from an uninterrupted one only
-through what the resume restores. If the state a new session loads is the
-state the old one saved, bit for bit, then from that step on the resumed
-run **is** an uninterrupted run, with the noise any run has. So test the
-hand-over, where exactness is possible, and not the end, where it is not.
+through what the resume restores. If everything training depends on is in
+the snapshot, and the state a new session loads is the state the old one
+saved, bit for bit, then from that step on the resumed run **is** an
+uninterrupted run, with the noise any run has. So test the hand-over,
+where exactness is possible, and not the end, where it is not.
+
+The "if" is the gap. Check 1 below compares what was saved with what was
+loaded, so it cannot see something training needs that the snapshot
+leaves out. Two things cover that: CI's bit-identical relay on a CPU,
+for anything that does not depend on the device; and check 3 and the
+final losses, for the rest.
 
 - **The checks, at every resume:**
   1. the loaded state equals the saved state, tensor for tensor: model,
@@ -240,9 +261,11 @@ An opinion on one rehearsal, and not a decision:
   to the data. The six plain runs' spread is about the same at step 300 as
   at step 1,200.
 
-Whichever is chosen, NFR-01 needs new words: as written it asks two runs of
-one seed to be closer than five seeds are, which honest runs fail about one
-time in six if the two kinds of noise are the same (simulation).
+Whichever is chosen, NFR-01 and NFR-02 need new words. They judge by "the
+spread between seeds measured at G1", and a rule of that kind, two runs of
+one seed against the range of a handful of seeds, fails honest runs about
+one time in six if the two kinds of noise are the same (simulation, for a
+range of five).
 
 ## Questions for an expert
 
