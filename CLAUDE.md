@@ -550,8 +550,20 @@ noise), four options with their costs, and questions for an expert. The
 options: run again as it is; judge the final loss by an interval from
 same-seed runs; exact checks at each hand-over; PyTorch's deterministic
 mode and bit-identity on the GPU. It decides nothing. The owner chose on
-6 December 2026 to send it to the expert first. Nothing runs on Colab and
-no code changes until the answer is back and the owner has chosen.
+6 December 2026 to send it to the expert first.
+
+**The expert answered the same day.** The answer, and what an AI session
+could check of it, are in
+`docs/implementations/2026-12-06-expert-answer-on-the-acceptance-test.md`.
+In short: try deterministic mode in one short session first; then make
+exact checks at each hand-over the pass rule, prove by broken resumes that
+the checks can fail, keep the state hash and the fixed-batch loss on in
+real runs, and make the CPU relay long enough to wrap the data; report the
+final loss and do not judge by it; admit `torch.compile` by comparing loss
+and gradients on one set of weights, with G1 as the real test; shrink the
+acceptance run. The record adds five cautions of the engineer's. None of
+it is a decision until the owner makes it, and each decision is entered in
+the table above. Nothing runs on Colab and no code changes until then.
 
 **After the results file comes back**, three things are owed, and none can
 be written before: the G0 report (measured memory against the estimate at
