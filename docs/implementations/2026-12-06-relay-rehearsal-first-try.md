@@ -34,10 +34,12 @@ should have.
 | `docs/implementations/2026-12-06-relay-rehearsal-first-try.md` | This record |
 | `CLAUDE.md` | Where the work stands, the questions the rehearsal opens, and a rule for paid sessions |
 | `docs/TRACEABILITY.md` | FR-RLY-16 and NFR-01: what the rehearsal showed. No status changed |
+| `docs/RELAY_ACCEPTANCE.md` | One dated line at the top that points here. No step and no estimate changed |
 
 No code, no config, no notebook and no requirement changed. The run sheet's
 estimates that the rehearsal shows to be stale are listed under "Findings",
-and are left as they are until the owner has decided what the test becomes.
+and are left as they are until the owner has decided what the test becomes;
+the run sheet gained only a line that says so.
 
 ## Implementation Approach
 
@@ -104,8 +106,11 @@ config validates.
 
 **What that means for the test.** The comparison judges the relay, the
 compiled run and the compiled relay by their distance from seed 0, against
-that tolerance. On these numbers a run that differs from seed 0 in nothing
-but the GPU's own noise was 2.3 tolerances away. The run sheet's step 9 says
+that tolerance. On these numbers a run made by the same command, on the same
+seed, the same commit and the same card, was 2.3 tolerances away. The cause
+was not isolated here. G0's first contact on an L4 points one way: a
+reloaded model gave the identical loss on the same batch, and the first
+trained step after it did not. The run sheet's step 9 says
 what to do: "Stop and tell the team before running the real test: its design
 has to change first."
 

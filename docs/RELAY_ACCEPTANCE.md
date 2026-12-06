@@ -6,6 +6,14 @@ passed for the code in use, and the software enforces that with no override
 (FR-RLY-18). It also shows whether a run trained with `torch.compile` ends
 where a plain one does: a gate run may use `torch.compile` only if it did.
 
+**Do not start the test as it is written here.** A first try at the
+rehearsal, on 6 December 2026, was lost before its relay, and its seven
+uninterrupted runs showed the same seed twice ending further apart than
+the five seeds: step 9 of the rehearsal below says to stop there. What the
+test compares is with the owner. See
+[the record of that try](implementations/2026-12-06-relay-rehearsal-first-try.md),
+which also lists the estimates on this page that it shows to be stale.
+
 **The test itself has not been run on Colab.** The same procedure runs in CI
 on a CPU with a tiny model, where the relayed run is bit-identical to the
 uninterrupted one. That says the software is right where exactness is
