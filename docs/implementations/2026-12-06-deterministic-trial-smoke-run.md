@@ -94,11 +94,16 @@ which the harness sets for a child, caused no complaint.
 | Deterministic mode, resumed on the second machine from the first one's checkpoint | Identical |
 | Forward loss on the two machines, in deterministic mode and in normal mode | Identical in both |
 
-The two sessions ran on two different cards, by `nvidia-smi`'s id.
+The two sessions ran on two different cards, by `nvidia-smi`'s id, with one
+driver (580.82.07), CUDA 12.8 and cuDNN 9.10.2 on both.
 
 - **The comparison can fail, and did where it should:** two normal-mode runs
-  of one seed parted on one T4 within ten steps. That is the rehearsal's
-  observation again, on another card and in another precision.
+  of one seed parted on one T4 within ten steps. Their losses were
+  identical for four steps and differed from step 5, by 1.9e-6 there and
+  by 3.8e-6 at step 10. That is the rehearsal's observation again, on
+  another card and in another precision.
+- For the first three steps the deterministic and the normal-mode runs gave
+  the same losses, to every printed digit.
 - **In deterministic mode nothing differed anywhere,** on one T4, across a
   resume, and across two T4s, over ten steps.
 - **The random-number state of the GPU** was in a saved state for the first
@@ -114,12 +119,25 @@ The two sessions ran on two different cards, by `nvidia-smi`'s id.
 
 The checkpoint went up in 136.3 seconds and came down in 142.9, each figure
 covering the transfer and writing the files again on the other side. The
-removal took 1.3 seconds by its line, which says only `ok`: how many
-objects went, and whether the squash that follows it ran, are in the
-results file, which nobody has read yet. Both transfers ran through the
+removal took 1.3 seconds: five objects in one commit, and then the squash
+ran (`compacted: true` in the results file). Both transfers ran through the
 checkpoint code a relay uses, on the real repository, for the first time
 with a checkpoint of this model. Its size was not read here; it measured
 2.79 GiB on 5 December 2026.
+
+**What the store counts.** After the deletion the store reported
+2,995,338,260 bytes, and the same straight after the squash. The figure is
+the sum of the large files the Hub lists for the repository, the same count
+the store check printed on 5 December 2026. That is the
+size of one checkpoint of this model, so two things follow, each seen
+once:
+
+- the trial's deleted checkpoint is still counted straight after a squash,
+  as the store check's files were on 5 December 2026. Hugging Face says the
+  figure can take 36 hours to fall;
+- the 0.60 GiB that the store check left on 5 December 2026 is no longer in
+  the figure. So what a squash frees does leave the count, within a day.
+  That was an open question for the quota.
 
 ### 4. The notebook's end
 
@@ -162,23 +180,27 @@ document defines it. Ten steps were compared, with the state hashed at step
 What the smoke run leaves for the owner:
 
 - **The results file.** With `END_RUNTIME` on it does not reach the
-  browser. Either the last cell waits for the download, which is a change to
-  the notebook and its test, or the owner fetches the file from the store's
-  page after each L4 session.
+  browser. The owner decided on 6 December 2026 to fetch it from the
+  store's page, and did so for this run; the notebook is fixed in the next
+  piece.
 - **The L4 sessions,** about 1.3 units for the two (estimate). Nothing in
   the smoke run speaks against running them as the run sheet says.
 
 ## Verification
 
 - **The figures and the comparisons** are from the command's printed output,
-  read from the page as each part ran. The results file itself has not been
-  read: it is in the store.
+  read from the page as each part ran, and from the results file, which the
+  owner fetched from the store's page afterwards: 29 lines (2 sessions, 16
+  tasks, 11 comparisons), every line a smoke run's and none a measurement,
+  no email address and no token in it. SHA-256
+  `6cfc47f44107bd533e4758abde15231789b8ec9bdd5a6e52cec53d6812e691cb`. It
+  agrees with the printed output.
 - **The balances and the rate** were read from Colab's Resources panel.
 - **That no session was left:** the panel showed 0 active sessions after
   each part, and the tab was closed.
-- **That the checkpoint left the store** rests on the removal task's line,
-  which said `ok`. Nobody has looked at the repository's page, and the
-  squash was not seen.
+- **That the checkpoint left the store** rests on the removal task's line:
+  five objects removed, then squashed. Nobody has looked at the
+  repository's page.
 
 **Not shown by a smoke run:** anything in bf16 or on an L4; more than ten
 steps; whether deterministic mode holds at the acceptance run's micro-batch

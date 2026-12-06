@@ -199,6 +199,7 @@ The job is to make them runnable and to say exactly how to run them.
 | `torch.compile` for gate runs, the rule that replaces the compiled runs | A comparison of the plain and the compiled loss, and of the gradients tensor by tensor, on one set of weights and one batch, at the start and at a trained checkpoint. Its bound is measured on an L4 first. It replaces the compiled run and the compiled relay in the acceptance record, and the guard stays at every compiled gate segment. G1 is not relied on as the test, which departs from the expert. This withdraws the judging rule of the row "`torch.compile` for gate runs" above. Decided by the owner on 6 December 2026, from three options. **Not built** |
 | The trial's plan | A new plan of the shape probe, `enos probe --grid repeat --part 1` and `--part 2`, with a results file of its own (`probe/repeat/results.jsonl`). The model is the acceptance run's (the `accept` config) on the repository's corpus. Each task in its own process: 40 steps in deterministic mode, the same again, a resume from step 20 in a new process, a normal-mode pair that should differ; every step's exact loss and a hash of the whole training state. Session 2 repeats it on another machine and compares with session 1's lines from the store. The switch is one trainer argument, off by default; `enos train` does not change. A free T4 run comes first. Decided by the owner on 6 December 2026, from two options. **Built** on the branch `deterministic-trial`; not run on a GPU |
 | The trial's checkpoint | Through the real store: one checkpoint of 2.79 GiB under the run `probe-repeat`, which session 2 fetches, then removes, and squashes the history. Decided by the owner on 6 December 2026, from two options |
+| The trial's results file | With the self-ending cell on, the file does not reach the browser. The owner fetches `probe/repeat/results.jsonl` from the store's page and hands it over, and the notebook is fixed in the next piece. Decided by the owner on 6 December 2026, from two options |
 | How a paid session of the trial ends | The owner is told the minute it is finished and how to end it, and the probe's own unit limit stops it early. The notebook's last cell also ends its own runtime (`runtime.unassign()`, found in a forum post only): tried on the free T4 first and relied on only if it worked there. Decided by the owner on 6 December 2026, from two options |
 | The A100 that came unasked | At the start of the rehearsal's session Colab connected an A100 when an L4 was asked for. The owner chose to run G0's reduced probe on it at once, with G0's limit raised from 8 to 10 units for that session, then to end it and go on to the rehearsal on an L4. Decided by the owner on 6 December 2026. It changes no other decision: the mixed-GPU relay stays dropped and the card for G3 is still chosen after G1 and G2 |
 
@@ -610,8 +611,12 @@ Seen once each, PyTorch 2.10.0+cu128, commit `a3216fd`:
 - The forward loss of a loaded checkpoint was identical on the two
   machines in normal mode too.
 - The checkpoint crossed the real store (136 seconds up, 143 down) and
-  was removed, by the removal task's line. The squash was not seen: it
-  is in the results file, which nobody has read yet.
+  was removed and squashed (five objects; from the results file, which
+  the owner fetched from the store's page). Straight after the squash
+  the store still counted the deleted checkpoint, 2,995,338,260 bytes.
+  The 0.60 GiB that the store check left on 5 December 2026 was no
+  longer in that figure: what a squash frees does leave the count,
+  within a day.
 - **A T4 is not free on an account with a balance:** about 1.32 units an
   hour. The smoke run cost 0.50 units; the balance was 83.81 after it.
 - `runtime.unassign()` works: the notebook's last cell ended the runtime
@@ -672,7 +677,9 @@ Still to ask the owner, when it starts to block:
   and A100 in bf16.
 - What the repository holds from 7 December 2026 on, when the 36 hours are
   over: whether the 0.60 GiB was freed. It decides whether the 100 GB quota
-  follows a squash.
+  follows a squash. **Seen on 6 December 2026, once:** the store's own
+  count no longer held it; see the trial's smoke run above. Nobody has
+  looked at the organisation's storage page.
 - `relay.hub_conditional_write_atomic`, again, after the acceptance test on
   the real store.
 - Whether the Hub's unpublished limit on commits is met. A turn makes five
