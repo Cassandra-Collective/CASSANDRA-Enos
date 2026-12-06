@@ -16,3 +16,6 @@ Every line is what was seen once.
 | 2026-12-05 | about 18:05 | A100 | L4 | not timed | By the *Reconnect* button |
 | 2026-12-05 | 18:59 | A100 | L4 | about 8 | "The selected GPU type was not available. You are now connected to a L4." |
 | 2026-12-05 | 19:07 | G4 | G4 | about 7 | 95.6 GB, about 12.35 units an hour |
+| 2026-12-05 | 21:04 | G4 | nothing | 8, then given up | The one try of the rehearsal's session. The request was left pending |
+| 2026-12-05 | about 21:12, not written down | L4, by changing the type while the G4 request was pending | A100 | under 3; the runtime's own uptime puts its start at 21:13 | "The selected GPU type was not available. You are now connected to a A100." 40.0 GB, about 9.59 units an hour. G0's reduced probe ran on it |
+| 2026-12-05 | 21:40 | L4 | L4 | about 1.5 | From a freshly loaded notebook, no session active. The rehearsal |

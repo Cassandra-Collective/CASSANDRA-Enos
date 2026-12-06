@@ -7,11 +7,13 @@ model and the optimizer.
 
 **Steps 1 to 3 ran on Colab on 5 December 2026,** in the owner's session:
 the smoke run on a free T4, the purchase, and the full plan on an L4, with
-no error. **Step 4, the A100, has not run:** Colab gave no A100 in five
-requests. In its place the reduced plan ran on the "G4 GPU", a 96 GB
-card, the same evening. What was measured is in
-[the G0 report](implementations/2026-12-05-g0-report.md) and
-[its addendum on the G4](implementations/2026-12-05-g0-g4-session.md). The times and
+no error. **Step 4, the A100, ran at 21:21 UTC the same day,** with no
+error: Colab had given no A100 when one was asked for, and then connected one
+when an L4 was asked for. Before that, the reduced plan had run on the
+"G4 GPU", a 96 GB card. What was measured is in
+[the G0 report](implementations/2026-12-05-g0-report.md),
+[its addendum on the G4](implementations/2026-12-05-g0-g4-session.md) and
+[its addendum on the A100](implementations/2026-12-06-g0-a100-session.md). The times and
 units below are still the estimates made before that run, except where a
 line says measured. If a step fails, the cell's printed output is what to
 send back.
@@ -25,7 +27,9 @@ send back.
    type was not available. You are now connected to a L4." It also
    rewrites the notebook's runtime type to L4, so choose the card again
    before the next request. The L4 it connects is charged from that
-   moment: end it at once.
+   moment: end it at once. It is not always an L4: once, when the type
+   was changed to L4 while a request for a G4 was pending, it connected
+   an A100, at about 9.59 units an hour.
 2. **After every session, open *Runtime → Manage sessions* and see that it
    says "No active sessions".** Changing the runtime type did not end the
    L4 session, and it went on charging until it was ended there by hand.
@@ -102,7 +106,9 @@ from Colab's Resources panel, 5 December 2026), and its session cost 1.80
 units by the balance, for 33.7 minutes in the command. The G4's rate was
 about 12.35 units an hour, and its session cost about 1.78 units for 7.1
 minutes in the command (measured the same way, the same day). The A100's
-rate has not been read.
+rate was about 9.59 units an hour, and its session cost 2.81 units by the
+balance, for 10.5 minutes in the command (measured the same way, from
+21:15 to 21:36 UTC the same day).
 
 | Step | What | Expected time | Expected units |
 | --- | --- | --- | --- |

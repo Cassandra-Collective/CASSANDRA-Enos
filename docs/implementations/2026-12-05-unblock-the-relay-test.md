@@ -288,7 +288,9 @@ restatement of the five requirements reworded here:
 - G0 as a probe on the L4 **and the A100**: the SRS's gate workflow row, its
   gate acceptance row and its traceability row, FR-BEN-07 and FR-BEN-10,
   and the roadmap's G0 row and step 1. No A100 session ran; a G4 session
-  did. Whether G0 closes as it is, is the owner's to say.
+  did. Whether G0 closes as it is, is the owner's to say. (Added on
+  6 December 2026: an A100 session ran after this was written; see
+  [the addendum on the A100](2026-12-06-g0-a100-session.md).)
 - C-1 (the L4 as the reference, the A100 as the alternative) and NFR-03
   (T4, L4 and A100): the card for G3 is chosen after G2, and the G4 exists.
 - A-1 (1.7 to 1.94 units an hour) and the roadmap's unit budget, purchase

@@ -193,6 +193,7 @@ The job is to make them runnable and to say exactly how to run them.
 | `torch.compile` for gate runs | Allowed once the relay acceptance test has shown it: the test gains one compiled run from seed 0 and one resumed compiled run, and both must fall within the range of the five uninterrupted seeds, the tolerance of 2 December 2026, with the same-seed difference reported beside it. The expert's test, compiled between two plain runs, was not taken: a run that is exactly as good passes it one time in three. Decided by the owner on 5 December 2026, from three options. **Built** on the branch `unblock-relay-test`: enforced at every compiled gate segment, with no override, as the owner chose from three options |
 | SRS wording of the piece "unblock the relay test" | The owner accepted FR-MOD-09, NFR-04 and FR-RLY-16 to 18 as drafted, on 5 December 2026. FR-RLY-17 keeps its ID and is now optional, a "should" |
 | The card check | In the first cell of each notebook, before the install, with `nvidia-smi`. Not in the commands. Decided by the owner on 5 December 2026, from three options |
+| The A100 that came unasked | At the start of the rehearsal's session Colab connected an A100 when an L4 was asked for. The owner chose to run G0's reduced probe on it at once, with G0's limit raised from 8 to 10 units for that session, then to end it and go on to the rehearsal on an L4. Decided by the owner on 6 December 2026. It changes no other decision: the mixed-GPU relay stays dropped and the card for G3 is still chosen after G1 and G2 |
 
 ## Where the work stands
 
@@ -362,7 +363,8 @@ an NVIDIA RTX PRO 6000 Blackwell Server Edition in bf16, PyTorch
 - The depth-24 checkpoint: 8.46 GB (7.88 GiB), written to Colab's disk in
   106.6 seconds. No upload.
 
-**The A100 session has not run.** The dialog lets the A100 be chosen, but
+**The A100 session did not run on those tries; it ran later that night,
+see below.** The dialog lets the A100 be chosen, but
 Colab did not give one on 5 December 2026: the first try stayed on
 "Allocating runtime" for about eight minutes, and the second, after a
 reload, connected after about five minutes to an L4 (22.5 GB) although the
@@ -375,6 +377,37 @@ Two things to know for the next session on Colab:
   Look there after every session.
 - Before *Run all*, read the GPU's memory in the Resources panel. The card
   Colab connects is not always the one that was chosen.
+
+**The reduced probe ran on an A100 at 21:21 UTC on 5 December 2026**,
+which was 6 December where the owner is, by the owner's decision; see
+`docs/implementations/2026-12-06-g0-a100-session.md`. Measured once each,
+on an NVIDIA A100-SXM4-40GB in bf16, PyTorch 2.10.0+cu128, commit
+`e5ed1e1`:
+
+- Nobody asked for it. A request for a G4 gave nothing in eight minutes;
+  the type was changed to L4 with that request pending, and Colab
+  connected an A100 and said so in a notice. The requests for an A100
+  had given none, so nothing shows that one comes when asked for.
+- The card has 39.49 GiB by PyTorch and costs about 9.59 units an hour
+  by Colab's panel, not the 5.3 to 7 of the third-party figures.
+- 23 tasks, no error, 10.5 minutes in the command. The flagship at
+  context 2,048 holds micro-batch 4 and runs at 20,866 tokens a second
+  plain and 31,391 with `torch.compile`: 4.3 and about 5 times the L4.
+- Per compute unit it is 1.23 times the L4 plain and 1.44 times compiled,
+  and behind the G4 on every shape (estimates). At micro-batch 1 it gives
+  the same tokens per unit as the L4. G3 from the decision record's
+  token budget is 85 to 117 hours and 811 to 1,118 units plain, 56 to 78
+  hours and 539 to 743 units compiled (estimates).
+- The memory rule of 1.15 is right for all 21 plain cells, and over the
+  93 plain cells of the three cards the factors that are right for every
+  cell are still 1.08 to 1.17.
+- The card check of the notebooks ran on Colab for the first time and
+  named the card.
+- The store's results file has 111 lines. G0 has spent about 8.86 units
+  against the limit the owner raised to 10. The balance was 90.99 units
+  after the session.
+- Not measured on the A100: a first contact, a checkpoint, the G1 and G2
+  shapes, and whether an A100 can be had when asked for.
 
 **What the L4 session changes, for whoever plans next.** All four are in
 the report, and none is acted on:
@@ -488,6 +521,8 @@ card, the PyTorch version and the date.
 
 Still to ask the owner, when it starts to block:
 
+- Whether G0 is closed, now that the L4, the G4 and the A100 have each
+  been measured.
 - After the piece "unblock the relay test": the card for G3, after G1 and
   G2, from `registry/card_availability.md` and G3's budget; when
   background checkpoints and lighter validation are built (after G1, by
