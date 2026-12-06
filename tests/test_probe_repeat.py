@@ -39,22 +39,41 @@ from cassandra_enos.probe.plan import (
     repeat_key,
     repeat_run_name,
     repeat_run_task,
+    repeat_store_task,
     repeat_tasks,
 )
-from cassandra_enos.probe.results import done_tasks, parse, results_key
+from cassandra_enos.probe.results import (
+    RESULTS_SCHEMA,
+    ResultsFile,
+    done_tasks,
+    parse,
+    results_key,
+)
 from cassandra_enos.probe.worker import Context, run_task
+from cassandra_enos.provenance import CodeState
+from cassandra_enos.relay.hf import HubStorage
 from cassandra_enos.relay.local import LocalFolderStorage
 from cassandra_enos.relay.stores import StoreNameError, open_named_store
 from cassandra_enos.state import tensor_digest
 from cassandra_enos.trainer import SegmentBudget, Trainer
 
 from .conftest import CLEAN_CODE
+from .fake_hub import FakeHub
 from .test_probe_harness import environment
 
 JsonDict = dict[str, Any]
 TINY = build_plan("repeat-tiny")
-PART_1 = ["list", "det-a", "det-b", "det-resume", "plain-a", "plain-b", "forward-det",
+PART_1 = ["list", "det-a", "det-b", "plain-a", "plain-b", "det-resume", "forward-det",
           "forward-plain", "upload"]  # fmt: skip
+NORMAL_PAIR = "normal mode, twice on this machine (expected to differ on a GPU)"
+STATE_PARTS = ("weights", "optimizer", "other state")
+
+
+def state(where: str, value: bool | None) -> dict[str, bool | None]:
+    """What a comparison of two states holds: one check for each part."""
+    return {f"{part} {where}": value for part in STATE_PARTS}
+
+
 PART_2 = ["download", "list", "det-a", "det-resume", "forward-det", "forward-plain", "remove"]
 
 
@@ -367,16 +386,16 @@ def test_the_whole_trial_on_a_cpu_in_two_sessions(tmp_path: Path) -> None:
         "deterministic, twice on this machine",
         "deterministic, resumed in a new process",
         "normal mode, twice on this machine (expected to differ on a GPU)",
-        "forward loss, deterministic mode",
-        "forward loss, normal mode, against the deterministic value",
+        "forward loss in deterministic mode, against the deterministic run that saved it",
+        "forward loss in normal mode, against the deterministic run that saved it",
     }
     assert all(line["status"] == "ok" for line in first.values()), trial.text
     resumed = first["deterministic, resumed in a new process"]["result"]["checks"]
     assert resumed == {
-        "state rebuilt from the checkpoint": True,
+        **state("rebuilt from the checkpoint", True),
         "forward loss after the load": True,
         "losses of the steps after": True,
-        "state at the end": True,
+        **state("at the end", True),
     }
     assert all(line["measurement"] is False for line in trial.lines())
     # The checkpoint is in the store, under the trial's own run.
@@ -415,14 +434,22 @@ def test_a_new_runtime_makes_the_checkpoint_again(tmp_path: Path) -> None:
     trial = Trial(tmp_path)
     report, runner = trial.run(1, "runtime-1", stop_at=repeat_key(1, "det-resume"))
     assert report.stop_reason == "interrupted"
-    assert runner.calls[-1] == repeat_key(1, "det-b")
+    assert runner.calls[-1] == repeat_key(1, "plain-b")
     report, runner = trial.run(1, "runtime-1b")
     assert report.complete, trial.text
-    # det-a is recorded, and runs again because det-resume needs what it saves.
+    # The runs that can save are recorded, and run again because det-resume needs
+    # what one of them saves. det-a saves it; plain-a finds it there and saves nothing.
     assert runner.calls == [
         "environment",
-        *(repeat_key(1, name) for name in PART_1 if name not in ("list", "det-b")),
+        *(repeat_key(1, name) for name in PART_1 if name not in ("list", "det-b", "plain-b")),
     ]
+    saved = {
+        line["key"]: "checkpoint_checksum" in line["result"]
+        for line in trial.lines()
+        if line["kind"] == "repeat_run" and line["session"] == trial.lines()[-1]["session"]
+    }
+    assert saved[repeat_key(1, "det-a")] is True
+    assert saved[repeat_key(1, "plain-a")] is False
 
 
 # The comparisons, on stand-in results that differ
@@ -442,9 +469,11 @@ class StandIn:
 
     def __init__(
         self, alter: Callable[[str, JsonDict], JsonDict | None] = lambda key, result: result, *,
-        env: JsonDict | None = None,
+        env: JsonDict | None = None, plain_saves: bool = False,
     ) -> None:  # fmt: skip
         self.alter = alter
+        # Whether the normal-mode run finds no checkpoint and saves its own.
+        self.plain_saves = plain_saves
         self.env = env or {**environment("L4"), "gpu_uuid": "GPU-1"}
         self.calls: list[str] = []
 
@@ -465,6 +494,8 @@ class StandIn:
                 "end": point(task["steps"], "end"),
                 "tokens_per_second": 1000.0 if task["deterministic"] else 2000.0,
             }
+            if task["save"] or (task["save_if_missing"] and self.plain_saves):
+                result["checkpoint_checksum"] = "a checksum"
         elif kind == "repeat_forward":
             result = {
                 "status": "ok",
@@ -488,6 +519,7 @@ def stand_in_trial(
     more.setdefault("burn_rate", 2.73)
     more.setdefault("clock", None)
     clock = more.pop("clock") or FakeClock()
+    code = more.pop("code", CLEAN_CODE)
     scratch = tmp_path / f"runtime-{part}"
     (scratch / "repeat" / REPEAT_LOCAL_STORE).mkdir(parents=True, exist_ok=True)
     report = run_probe(
@@ -502,7 +534,7 @@ def stand_in_trial(
         ),
         runner=runner,
         clock=clock,
-        code=CLEAN_CODE,
+        code=code,
         say=trial.said.append,
     )
     return trial, report
@@ -524,21 +556,21 @@ def test_a_pair_that_differs_is_said_and_recorded(tmp_path: Path) -> None:
     assert report.complete
     found = trial.comparisons(1)
     assert found["deterministic, twice on this machine"]["status"] == "ok"
-    plain = found["normal mode, twice on this machine (expected to differ on a GPU)"]
+    plain = found[NORMAL_PAIR]
     assert plain["status"] == "differs"
     assert plain["result"]["first_step_that_differs"] == 3
     assert plain["result"]["expected_to_differ"] is True
     assert plain["result"]["checks"] == {
-        "losses": False, "state at the save point": False, "state at the end": False,
+        "losses": False, **state("at the save point", False), **state("at the end", False),
     }  # fmt: skip
     resumed = found["deterministic, resumed in a new process"]
     assert resumed["status"] == "differs"
     # The state came back and the loss after the load agrees; the training after it does not.
     assert resumed["result"]["checks"] == {
-        "state rebuilt from the checkpoint": True,
+        **state("rebuilt from the checkpoint", True),
         "forward loss after the load": True,
         "losses of the steps after": False,
-        "state at the end": False,
+        **state("at the end", False),
     }
     assert resumed["result"]["first_step_that_differs"] == 25
     assert "DIFFERS      deterministic, resumed in a new process" in trial.text
@@ -550,7 +582,7 @@ def test_a_pair_that_differs_is_said_and_recorded(tmp_path: Path) -> None:
     assert all(line["measurement"] is True for line in trial.lines())
 
 
-def test_a_refused_operation_is_reported_and_its_comparisons_are_not_made(tmp_path: Path) -> None:
+def test_a_refused_operation_is_reported_and_the_rest_is_still_measured(tmp_path: Path) -> None:
     refusal = {
         "status": "not_deterministic",
         "message": "x does not have a deterministic implementation",
@@ -563,7 +595,7 @@ def test_a_refused_operation_is_reported_and_its_comparisons_are_not_made(tmp_pa
             return dict(refusal)
         return result
 
-    runner = StandIn(alter)
+    runner = StandIn(alter, plain_saves=True)
     trial, report = stand_in_trial(tmp_path, 1, runner)
     assert report.errors == 0, "a refusal is a result"
     assert "PyTorch named 1 operation(s) with no deterministic form" in trial.text
@@ -574,9 +606,16 @@ def test_a_refused_operation_is_reported_and_its_comparisons_are_not_made(tmp_pa
     assert pair["status"] == "failed"
     assert set(pair["result"]["checks"].values()) == {None}
     assert "not compared deterministic, twice on this machine" in " ".join(trial.text.split())
-    assert (
-        found["normal mode, twice on this machine (expected to differ on a GPU)"]["status"] == "ok"
-    )
+    assert found[NORMAL_PAIR]["status"] == "ok"
+    # The normal-mode run's state is the checkpoint, and what needs no deterministic
+    # mode is compared against it.
+    assert "the checkpoint is the normal-mode run's" in trial.text
+    normal = found["forward loss in normal mode, against the normal run that saved it"]
+    assert normal["status"] == "ok"
+    assert normal["result"]["checks"]["forward loss"] is True
+    refused = found["forward loss in deterministic mode, against the normal run that saved it"]
+    assert refused["status"] == "failed"
+    assert runner.calls[-1] == repeat_key(1, "upload"), "the checkpoint still goes to the store"
     # A second session of part 1 tries none of it again.
     runner.calls.clear()
     stand_in_trial(tmp_path, 1, runner)
@@ -604,11 +643,173 @@ def test_the_second_part_compares_with_the_first_across_the_store(tmp_path: Path
     across = found["deterministic, on the two machines"]
     assert (across["status"], across["result"]["first_step_that_differs"]) == ("differs", 1)
     assert found["the checkpoint, through the store"]["status"] == "ok"
+    assert found["the checkpoint, through the store"]["result"]["checks"] == state(
+        "as the first machine saved it", True
+    )
     assert found["deterministic, resumed on the second machine"]["status"] == "ok"
     assert found["forward loss on the two machines, deterministic mode"]["status"] == "ok"
     normal = found["forward loss on the two machines, normal mode"]
     assert normal["status"] == "differs"
     assert normal["result"]["checks"] == {"forward loss": False, "twice in one process": True}
+
+
+def test_the_second_part_is_refused_on_another_commit(tmp_path: Path) -> None:
+    """A state names its commit: on another one every state would differ, whatever the numbers."""
+    stand_in_trial(tmp_path, 1, StandIn())
+    runner = StandIn(env={**environment("L4"), "gpu_uuid": "GPU-2"})
+    trial, report = stand_in_trial(
+        tmp_path, 2, runner, code=CodeState(commit="d" * 40, dirty=False)
+    )
+    assert report.stop_reason == "another_commit"
+    assert runner.calls == []
+    assert "part 1 ran on commit cccccccccccc and this checkout is at dddddddddddd" in trial.text
+    assert trial.comparisons(2) == {}
+    # On part 1's commit it runs.
+    _trial, report = stand_in_trial(tmp_path, 2, runner)
+    assert report.complete
+
+
+def test_a_smoke_run_s_second_part_follows_its_first_on_a_t4(tmp_path: Path) -> None:
+    """The run sheet's first step: both parts on a free T4, at no cost."""
+    t4 = {**environment("T4", native_bf16=False), "gpu_uuid": "GPU-7"}
+    stand_in_trial(tmp_path, 1, StandIn(env=t4), grid="repeat-smoke", burn_rate=None)
+    runner = StandIn(env={**t4, "gpu_uuid": "GPU-8"})
+    trial, report = stand_in_trial(tmp_path, 2, runner, grid="repeat-smoke", burn_rate=None)
+    assert report.complete, trial.text
+    assert runner.calls == [repeat_key(2, name) for name in PART_2]
+    assert all(line["measurement"] is False for line in trial.lines())
+    # A measurement's second part never takes a smoke run's first part for its own.
+    measured = StandIn(env={**environment("L4"), "gpu_uuid": "GPU-2"})
+    _trial, report = stand_in_trial(tmp_path, 2, measured)
+    assert report.stop_reason == "no_first_part"
+
+
+def test_what_pytorch_refuses_does_not_take_the_rest_of_the_trial_with_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The real tasks, with training refused whenever deterministic mode is on.
+
+    The normal-mode run's state becomes the checkpoint, so the forward loss
+    in normal mode is still measured on both machines.
+    """
+    real_train = Trainer.train
+
+    def train(self: Trainer, budget: SegmentBudget | None = None) -> Any:
+        if self.deterministic:
+            raise RuntimeError(
+                "some_kernel does not have a deterministic implementation, but you set "
+                "'torch.use_deterministic_algorithms(True)'."
+            )
+        return real_train(self, budget)
+
+    monkeypatch.setattr(Trainer, "train", train)
+    trial = Trial(tmp_path)
+    report, _runner = trial.run(1, "runtime-1")
+    assert report.complete, trial.text
+    assert report.errors == 0, "a refusal is a result, and nothing after it is an error"
+    statuses = {
+        line["key"].split("/")[-1]: line["status"]
+        for line in trial.lines()
+        if line["kind"].startswith("repeat_")
+    }
+    assert statuses == {
+        "list": "ok", "det-a": "not_deterministic", "det-b": "not_deterministic",
+        "plain-a": "ok", "plain-b": "ok", "det-resume": "not_deterministic",
+        # A forward pass trains nothing, so it is not refused here.
+        "forward-det": "ok", "forward-plain": "ok", "upload": "ok",
+    }  # fmt: skip
+    assert "the checkpoint is the normal-mode run's" in trial.text
+    first = trial.comparisons(1)
+    normal = first["forward loss in normal mode, against the normal run that saved it"]
+    assert normal["status"] == "ok", trial.text
+    assert first["deterministic, twice on this machine"]["status"] == "failed"
+    assert first[NORMAL_PAIR]["status"] == "ok"
+
+    report, runner = trial.run(2, "runtime-2")
+    assert report.complete, trial.text
+    assert runner.calls == ["environment", *(repeat_key(2, name) for name in PART_2)]
+    second = trial.comparisons(2)
+    assert second["forward loss on the two machines, normal mode"]["status"] == "ok"
+    assert second["the checkpoint, through the store"]["status"] == "ok"
+    assert second["deterministic, on the two machines"]["status"] == "failed"
+    assert LocalFolderStorage(trial.store).list_keys("runs/probe-repeat/") == []
+
+
+def test_a_missing_variable_is_a_fault_of_the_setup_and_not_a_finding(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def refuse(self: Trainer, budget: SegmentBudget | None = None) -> None:
+        raise RuntimeError(
+            "Deterministic behavior was enabled, but this operation is not deterministic "
+            "because it uses CuBLAS. Set the environment variable CUBLAS_WORKSPACE_CONFIG."
+        )
+
+    monkeypatch.setattr(Trainer, "train", refuse)
+    task = repeat_run_task(TINY, 1, "det-a", deterministic=True)
+    # Raised, so the harness records an error and a rerun tries again.
+    with pytest.raises(RuntimeError, match="CUBLAS_WORKSPACE_CONFIG"):
+        run_task(task, tmp_path, context())
+
+
+def test_the_checkpoint_crosses_a_store_like_the_hub_and_leaves_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Upload, download and remove against the stand-in for Hugging Face.
+
+    A folder store deletes one object at a time and has nothing to squash;
+    the Hub's store deletes in one commit and squashes its history.
+    """
+    hub = FakeHub()
+    store = HubStorage(hub)
+    monkeypatch.setattr(repeat, "open_named_store", lambda name: store)
+    first, second = tmp_path / "runtime-1", tmp_path / "runtime-2"
+    saved = run_task(
+        repeat_run_task(TINY, 1, "det-a", deterministic=True, save=True), first, context()
+    )
+
+    def store_task(part: int, action: str) -> JsonDict:
+        return repeat_store_task(TINY, part, action, store="hf:org/repo", run="probe-repeat")
+
+    uploaded = run_task(store_task(1, "upload"), first, context())
+    assert uploaded["status"] == "ok"
+    assert uploaded["digest"] == saved["middle"]["digest"]
+    assert (uploaded["step"], uploaded["removed_first"]) == (4, 0)
+    assert store.list_keys("runs/probe-repeat/")
+    # A second try of the upload clears what the first left under the trial's run.
+    again = run_task(store_task(1, "upload"), first, context())
+    assert again["removed_first"] == uploaded["objects"]
+    assert again["digest"] == uploaded["digest"]
+
+    downloaded = run_task(store_task(2, "download"), second, context())
+    assert downloaded["digest"] == uploaded["digest"]
+    assert downloaded["fell_back"] is False
+    resumed = run_task(
+        repeat_run_task(TINY, 2, "det-resume", deterministic=True, resume=True), second, context()
+    )
+    assert resumed["end"]["digest"] == saved["end"]["digest"]
+
+    # The results file lives in the same store and outlives the squash.
+    results = ResultsFile(store, "repeat", tmp_path / "results.jsonl", clock=FakeClock())
+    line = {
+        "schema": RESULTS_SCHEMA, "id": "s-001", "session": "s", "date": "2026-12-06T00:00:00Z",
+        "kind": "repeat_store", "key": "repeat/p2/download", "status": "ok", "purpose": "tiny",
+        "measurement": False, "account": "owner", "gpu_type": "cpu", "gpu_name": "cpu",
+        "torch_version": torch.__version__, "code_commit": "c" * 40, "burn_rate": 0.0,
+        "precision": "fp32", "session_seconds": 1.0,
+    }  # fmt: skip
+    results.append(line)
+    removed = run_task(store_task(2, "remove"), second, context())
+    assert removed["status"] == "ok"
+    assert removed["removed"] == uploaded["objects"]
+    assert removed["compacted"] is True
+    assert removed["stored_bytes_after"] < removed["stored_bytes_before"]
+    assert store.list_keys("runs/probe-repeat/") == []
+    results.append({**line, "id": "s-002", "key": "repeat/p2/remove"})
+    assert results.store_problem is None
+    assert [item["id"] for item in parse(store.get(results_key("repeat")))] == ["s-001", "s-002"]
+    # With nothing left, a download says where the checkpoint should have been.
+    with pytest.raises(RuntimeError, match="part 1 puts it there"):
+        run_task(store_task(2, "download"), second, context())
 
 
 def test_the_same_card_twice_is_said(tmp_path: Path) -> None:

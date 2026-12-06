@@ -476,6 +476,8 @@ class _Session:
             return "the first contact was not in order"
         if self.stopped == "no_first_part":
             return "part 1 of the trial is not in the results file"
+        if self.stopped == "another_commit":
+            return "part 1 of the trial ran on another commit"
         return str(self.stopped)
 
 
@@ -605,6 +607,9 @@ def _compiled(session: _Session) -> None:
 
 # The trial of deterministic mode
 
+# The parts of a state's digest, as a person reads them.
+_STATE_PARTS = (("weights", "weights"), ("optimizer", "optimizer"), ("state", "other state"))
+
 
 def _first_difference(ours: list[str], theirs: list[str]) -> int | None:
     """The first place two lists of exact losses differ, counted from 1, or None."""
@@ -630,15 +635,40 @@ def _ok_result(line: JsonDict | None) -> JsonDict | None:
     return result
 
 
-def _digest(result: JsonDict | None, point: str) -> str | None:
-    if result is None:
-        return None
-    value: str = result[point]["digest"]["all"]
-    return value
-
-
 def _equal(first: object | None, second: object | None) -> bool | None:
     return None if first is None or second is None else first == second
+
+
+def _state(first: JsonDict | None, second: JsonDict | None, where: str) -> dict[str, bool | None]:
+    """Two digests of a training state, compared part by part.
+
+    The weights and the optimizers' tensors are numbers. The rest of the
+    state also names the code's commit, which is why a session of the trial
+    is refused on another commit than the first one's.
+    """
+    return {
+        f"{label} {where}": _equal(
+            None if first is None else first[part], None if second is None else second[part]
+        )
+        for part, label in _STATE_PARTS
+    }
+
+
+def _at(result: JsonDict | None, point: str) -> JsonDict | None:
+    """A run's digests at its save point or its end."""
+    if result is None:
+        return None
+    digest: JsonDict = result[point]["digest"]
+    return digest
+
+
+def _field(result: JsonDict | None, *names: str) -> object | None:
+    value: object | None = result
+    for name in names:
+        if not isinstance(value, dict):
+            return None
+        value = value.get(name)
+    return value
 
 
 class _Repeat:
@@ -661,6 +691,18 @@ class _Repeat:
     def _result(self, name: str, *, part: int | None = None) -> JsonDict | None:
         return _ok_result(self._line(name, part=part))
 
+    def _saver(self, *, part: int | None = None) -> tuple[str, JsonDict] | None:
+        """The run whose state at the save point is the trial's checkpoint.
+
+        The deterministic run, or the normal-mode one when PyTorch refused
+        the deterministic run.
+        """
+        for name in ("det-a", "plain-a"):
+            result = self._result(name, part=part)
+            if result is not None and "checkpoint_checksum" in result:
+                return name, result
+        return None
+
     def _compare(self, name: str, checks: dict[str, bool | None], **more: object) -> None:
         """Record one comparison as a line of its own, and say it."""
         session = self.session
@@ -677,18 +719,37 @@ class _Repeat:
 
     # Running
 
+    def _stop(self, reason: str, text: str) -> None:
+        self.session.stopped = reason
+        self.session.say(f"  stopping: {text}")
+
+    def _refuse_to_start(self) -> None:
+        """Part 2 compares with part 1: it needs its checkpoint, on its commit."""
+        session = self.session
+        upload = self._line("upload", part=1)
+        if upload is None or upload["status"] != "ok":
+            self._stop(
+                "no_first_part",
+                "the results file holds no finished upload of part 1 for this card. Part 2 "
+                "starts from the checkpoint part 1 put in the store, so part 1 comes first.",
+            )
+        elif upload["code_commit"] != session.code.commit:
+            self._stop(
+                "another_commit",
+                f"part 1 ran on commit {upload['code_commit'][:12]} and this checkout is at "
+                f"{session.code.commit[:12]}. A training state names its commit, so the two "
+                "would differ whatever the numbers. Check out part 1's commit.",
+            )
+
     def run_tasks(self) -> None:
         session = self.session
-        if self.part == 2 and self._result("det-a", part=1) is None:
-            session.stopped = "no_first_part"
-            session.say(
-                "  stopping: the results file holds no finished det-a run of part 1 for this "
-                "card. Part 2 compares with it, so part 1 comes first."
-            )
+        if self.part == 2:
+            self._refuse_to_start()
         # A checkpoint in the scratch folder is gone with its runtime. If a
-        # task that reads it is still to run and it is not there, the run
-        # that makes it (part 1) or the fetch (part 2) is done again.
-        maker = "det-a" if self.part == 1 else "download"
+        # task that reads it is still to run and it is not there, the runs
+        # that make it (part 1) or the fetch (part 2) are done again.
+        makers = ("det-a", "plain-a") if self.part == 1 else ("download",)
+        maker_keys = {repeat_key(self.part, name) for name in makers}
         readers = [
             task["key"]
             for task in self.tasks
@@ -699,12 +760,11 @@ class _Repeat:
         missing = not (self.scratch / REPEAT_LOCAL_STORE).is_dir()
         again = missing and any(key not in session.done for key in readers)
         for task in self.tasks:
-            is_maker = task["key"] == repeat_key(self.part, maker)
             if task.get("action") == "remove" and session.stopped is not None:
                 # The checkpoint stays in the store for the session that finishes the part.
                 session.report.not_reached.append(task["key"])
                 continue
-            session.attempt(task, again=again and is_maker)
+            session.attempt(task, again=again and task["key"] in maker_keys)
 
     # Comparing
 
@@ -728,10 +788,8 @@ class _Repeat:
             name,
             {
                 "losses": losses,
-                "state at the save point": _equal(
-                    _digest(first, "middle"), _digest(second, "middle")
-                ),
-                "state at the end": _equal(_digest(first, "end"), _digest(second, "end")),
+                **_state(_at(first, "middle"), _at(second, "middle"), "at the save point"),
+                **_state(_at(first, "end"), _at(second, "end"), "at the end"),
             },
             first_step_that_differs=where,
             **more,
@@ -745,37 +803,36 @@ class _Repeat:
             rest = saved["losses_hex"][self.repeat.save_at :]
             where = _first_difference(rest, resumed["losses_hex"])
             losses = where is None
-        middle = None if resumed is None else resumed["middle"]
-        saved_middle = None if saved is None else saved["middle"]
         self._compare(
             name,
             {
                 # Check 1 of the pass rule to come: the state the trainer rebuilt.
-                "state rebuilt from the checkpoint": _equal(
-                    _digest(saved, "middle"), _digest(resumed, "middle")
+                **_state(
+                    _at(saved, "middle"), _at(resumed, "middle"), "rebuilt from the checkpoint"
                 ),
                 # Check 2: the loss on fixed tokens, forward only.
                 "forward loss after the load": _equal(
-                    None if saved_middle is None else saved_middle["forward_loss_hex"],
-                    None if middle is None else middle["forward_loss_hex"],
+                    _field(saved, "middle", "forward_loss_hex"),
+                    _field(resumed, "middle", "forward_loss_hex"),
                 ),
                 "losses of the steps after": losses,
-                "state at the end": _equal(_digest(saved, "end"), _digest(resumed, "end")),
+                **_state(_at(saved, "end"), _at(resumed, "end"), "at the end"),
             },
             first_step_that_differs=None if where is None else self.repeat.save_at + where,
         )
 
     def _forward(self, name: str, saved: JsonDict | None, forward: JsonDict | None) -> None:
-        middle = None if saved is None else saved["middle"]
+        """A checkpoint loaded in a new process, against the run that saved it."""
         self._compare(
             name,
             {
-                "state rebuilt from the checkpoint": _equal(
-                    _digest(saved, "middle"), None if forward is None else forward["digest"]["all"]
+                **_state(
+                    _at(saved, "middle"),
+                    None if forward is None else forward["digest"],
+                    "rebuilt from the checkpoint",
                 ),
                 "forward loss": _equal(
-                    None if middle is None else middle["forward_loss_hex"],
-                    None if forward is None else forward["forward_loss_hex"],
+                    _field(saved, "middle", "forward_loss_hex"), _field(forward, "forward_loss_hex")
                 ),
                 "twice in one process": None
                 if forward is None
@@ -784,6 +841,7 @@ class _Repeat:
         )
 
     def _compare_first_part(self) -> None:
+        session = self.session
         det_a, det_b = self._result("det-a"), self._result("det-b")
         self._pair("deterministic, twice on this machine", det_a, det_b)
         self._resume("deterministic, resumed in a new process", det_a, self._result("det-resume"))
@@ -792,18 +850,28 @@ class _Repeat:
             "normal mode, twice on this machine (expected to differ on a GPU)",
             plain_a,
             plain_b,
-            expected_to_differ=self.session.env["device_kind"] == "cuda",
+            expected_to_differ=session.env["device_kind"] == "cuda",
         )
-        self._forward("forward loss, deterministic mode", det_a, self._result("forward-det"))
-        self._forward(
-            "forward loss, normal mode, against the deterministic value",
-            det_a,
-            self._result("forward-plain"),
-        )
+        saver = self._saver()
+        if saver is None:
+            session.say("  no run saved a checkpoint, so no forward loss is compared")
+            return
+        saved_by, saved = saver
+        mode = "deterministic" if saved_by == "det-a" else "normal"
+        if saved_by != "det-a":
+            session.say(
+                "  the checkpoint is the normal-mode run's: the deterministic run saved none"
+            )
+        for name, ours in (("forward-det", "deterministic"), ("forward-plain", "normal")):
+            self._forward(
+                f"forward loss in {ours} mode, against the {mode} run that saved it",
+                saved,
+                self._result(name),
+            )
         if det_a is not None and plain_a is not None:
             fast, slow = plain_a.get("tokens_per_second"), det_a.get("tokens_per_second")
             if fast and slow:
-                self.session.say(
+                session.say(
                     f"  speed: {slow:,.0f} tokens/s in deterministic mode, {fast:,.0f} in normal "
                     f"mode ({slow / fast:.2f} of it)"
                 )
@@ -811,7 +879,7 @@ class _Repeat:
     def _machine(self) -> None:
         """Whether the two sessions ran on one card or two, by the driver's own id."""
         session = self.session
-        first_line = self._line("det-a", part=1)
+        first_line = self._line("upload", part=1)
         earlier = None
         if first_line is not None:
             for line in session.lines:
@@ -842,12 +910,11 @@ class _Repeat:
         download, upload = self._result("download"), self._result("upload", part=1)
         self._compare(
             "the checkpoint, through the store",
-            {
-                "state as the first machine saved it": _equal(
-                    None if upload is None else upload["digest"]["all"],
-                    None if download is None else download["digest"]["all"],
-                )
-            },
+            _state(
+                None if upload is None else upload["digest"],
+                None if download is None else download["digest"],
+                "as the first machine saved it",
+            ),
         )
         self._resume(
             "deterministic, resumed on the second machine", first, self._result("det-resume")
@@ -858,8 +925,7 @@ class _Repeat:
                 f"forward loss on the two machines, {mode} mode",
                 {
                     "forward loss": _equal(
-                        None if theirs is None else theirs["forward_loss_hex"],
-                        None if ours is None else ours["forward_loss_hex"],
+                        _field(theirs, "forward_loss_hex"), _field(ours, "forward_loss_hex")
                     ),
                     "twice in one process": None
                     if ours is None
@@ -892,7 +958,7 @@ def _repeat(session: _Session, storage_name: str) -> None:
     trial = _Repeat(session, storage_name)
     session.say(f"the trial of deterministic mode, part {trial.part}")
     trial.run_tasks()
-    if session.stopped == "no_first_part":
+    if session.stopped in ("no_first_part", "another_commit"):
         return
     trial.refusals()
     trial.compare()

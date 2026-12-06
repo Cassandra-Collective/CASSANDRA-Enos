@@ -523,6 +523,7 @@ def repeat_run_task(
     *,
     deterministic: bool,
     save: bool = False,
+    save_if_missing: bool = False,
     resume: bool = False,
 ) -> JsonDict:
     """One run from the seed, or the second half of one from the saved checkpoint."""
@@ -534,6 +535,8 @@ def repeat_run_task(
             "steps": plan.repeat.steps,
             "save_at": plan.repeat.save_at,
             "save": save,
+            # Save only when the scratch folder holds no checkpoint yet.
+            "save_if_missing": save_if_missing,
             "resume": resume,
         }
     )
@@ -561,10 +564,12 @@ def repeat_tasks(plan: Plan, part: int, *, store: str, run: str) -> list[JsonDic
 
     Part 1, on one machine: what has no deterministic form; a run in
     deterministic mode that saves its state half way; the same run again;
-    its second half from the saved state, in a new process; the same pair
-    without deterministic mode, which is expected to differ; the saved
-    state's loss, forward only, in both modes; and the saved state to the
-    store.
+    the same pair without deterministic mode, which is expected to differ;
+    the deterministic run's second half from the saved state, in a new
+    process; the saved state's loss, forward only, in both modes; and the
+    saved state to the store. If PyTorch refuses the deterministic run,
+    the normal-mode run's state is the one saved, so that what needs no
+    deterministic mode is still measured.
 
     Part 2, on another machine: the saved state back from the store; the
     list again; the run from the seed; its second half from the state the
@@ -584,9 +589,11 @@ def repeat_tasks(plan: Plan, part: int, *, store: str, run: str) -> list[JsonDic
             repeat_list_task(plan, part),
             run_task("det-a", deterministic=True, save=True),
             run_task("det-b", deterministic=True),
-            run_task("det-resume", deterministic=True, resume=True),
-            run_task("plain-a", deterministic=False),
+            # Before the resume: if PyTorch refused the deterministic run, this
+            # one's state is the checkpoint, and the rest of the part still has one.
+            run_task("plain-a", deterministic=False, save_if_missing=True),
             run_task("plain-b", deterministic=False),
+            run_task("det-resume", deterministic=True, resume=True),
             *common_tail,
             repeat_store_task(plan, part, "upload", store=store, run=run),
         ]

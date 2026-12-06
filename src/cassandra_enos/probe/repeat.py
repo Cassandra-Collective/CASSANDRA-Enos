@@ -77,6 +77,10 @@ def _refusal(error: RuntimeError) -> JsonDict | None:
     text = str(error)
     if "deterministic" not in text.lower():
         return None
+    if "CUBLAS_WORKSPACE_CONFIG" in text:
+        # The variable the harness sets is missing or wrong: a fault of the
+        # setup, to be put right and tried again, and no finding about the model.
+        return None
     return {"status": "not_deterministic", "message": text[:2000]}
 
 
@@ -205,7 +209,8 @@ def repeat_run(task: JsonDict, context: "Context", scratch: Path) -> JsonDict:
                 train(save_at)
             # At the save point: after ``save_at`` steps, or straight after the load.
             result["middle"] = _point(trainer)
-            if task["save"]:
+            missing = not (scratch / _LOCAL_STORE).is_dir()
+            if task["save"] or (task.get("save_if_missing") and missing):
                 shutil.rmtree(scratch / _LOCAL_STORE, ignore_errors=True)
                 before = context.synchronised()
                 published = publish_checkpoint(
