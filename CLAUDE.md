@@ -671,6 +671,15 @@ Notes for whoever builds it:
   no PyTorch. Do not move them into a child.
 - A child process opens a store with `relay.stores.open_named_store`,
   never through the command.
+- A training state's digest covers the code's commit, so the trial's two
+  sessions must run one commit: the notebook takes a full hash, and part 2
+  refuses another commit than part 1's. In part 1 the normal-mode pair runs
+  before the resumed run, so that its state can be the checkpoint when
+  PyTorch refuses the deterministic run. Keep that order.
+- A folder's listing on the Hugging Face store is recursive. A delete whose
+  keys lie in a folder and in one under it once named a file twice; found by
+  the trial's test against the stand-in on 6 December 2026, and fixed in
+  `HubStorage._present`.
 - A paid Colab session is not started unless its end does not depend on
   the AI session: tell the owner when it will be done and how to end it,
   or let the notebook end its own runtime after the last cell. On
