@@ -626,6 +626,17 @@ Seen once each, PyTorch 2.10.0+cu128, commit `a3216fd`:
 - Not shown: anything in bf16 or on an L4. That is the two L4 sessions,
   which have not run.
 
+**The L4 sessions of the trial could not start on 6 December 2026.**
+From 10:41 to 12:43 UTC eight requests went to Colab: seven for an L4
+and one for an A100, which the owner suggested in the hope that it would
+fall back to an L4. Every one that was seen ended in a T4, after six to
+thirteen minutes, with Colab's notice that the selected type was not
+available; one was lost sight of, and a CPU-only runtime was found in
+its place. Each was deleted at once; together they cost about 0.07 units.
+The owner judged it a busy hour across Colab and chose to try again
+later. The rows are in `registry/card_availability.md`. The balance was
+83.74 units, and the trial's results file holds the smoke run only.
+
 **After the results file comes back**, three things are owed, and none can
 be written before: the G0 report (measured memory against the estimate at
 every point, the largest micro-batch for each depth, context and card,
@@ -688,6 +699,11 @@ Still to ask the owner, when it starts to block:
 - Two changes to `relay_acceptance.ipynb`: its check part should not need an
   account label and a burn rate, and the upload progress bars bury the
   report.
+- The trial's two L4 sessions: when to try again for an L4, and what to do
+  if none can be had for days (another card type for the trial changes
+  it, and is the owner's). Whether Colab Pro+ raises the chance of an L4
+  is not known; the purchase order buys it when the ablations and G2
+  start.
 - After the decisions of 6 December 2026 on the acceptance test: the
   design of the trial piece; then the new words of NFR-01, NFR-02 and
   FR-RLY-16 to 18; the acceptance run's data and length (the

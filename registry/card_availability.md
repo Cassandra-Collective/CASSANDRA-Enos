@@ -19,3 +19,11 @@ Every line is what was seen once.
 | 2026-12-05 | 21:04 | G4 | nothing | 8, then given up | The one try of the rehearsal's session. The request was left pending |
 | 2026-12-05 | about 21:12, not written down | L4, by changing the type while the G4 request was pending | A100 | under 3; the runtime's own uptime puts its start at 21:13 | "The selected GPU type was not available. You are now connected to a A100." 40.0 GB, about 9.59 units an hour. G0's reduced probe ran on it |
 | 2026-12-05 | 21:40 | L4 | L4 | about 1.5 | From a freshly loaded notebook, no session active. The rehearsal |
+| 2026-12-06 | 10:41 | L4 | T4 | about 7 | The trial's part 1. Seen by the owner; asked again |
+| 2026-12-06 | about 10:48 | L4 | T4 | about 6 | Asked by the owner. "The selected GPU type was not available. You are now connected to a T4." Deleted at once |
+| 2026-12-06 | 10:55 | L4 | T4 | about 7.5 | Deleted at once |
+| 2026-12-06 | 11:07 | L4 | T4 | about 7 | Deleted at once |
+| 2026-12-06 | 11:22 | L4 | not seen | — | The AI session lost sight of it. At 12:05 a CPU-only runtime was connected, since 12:05; deleted |
+| 2026-12-06 | 12:06 | L4 | T4 | about 7.5 | Deleted at once |
+| 2026-12-06 | 12:18 | A100 | T4 | about 13 | Asked for by the owner's idea, that a higher card falls back to an L4. It fell back to a T4. Deleted at once |
+| 2026-12-06 | 12:33 | L4 | T4 | about 9.5 | The last try. Then the owner stopped, at a busy hour. Ended with *Disconnect and delete runtime*: the trash in *Manage sessions* gave the "tunnelEndpoint" error again |

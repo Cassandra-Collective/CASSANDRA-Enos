@@ -123,7 +123,7 @@ What it is for:
 | --- | --- | --- | --- |
 | 0 | The trial's code is on `main`, and its commit hash is written down | — | 0 |
 | 1 | Smoke run on a T4: part 1, then part 2 on a new runtime. **Done on 6 December 2026** | 10.9 and 7.7 minutes in the command, about 15 and 11 connected | 0.50 by the balance, at about 1.32 an hour |
-| 2 | Part 1 on an L4 | about 15 minutes with the install (estimate) | about 0.7 (estimate, at 2.73 an hour) |
+| 2 | Part 1 on an L4. **Not run:** on 6 December 2026, from 10:41 to 12:43 UTC, eight requests (seven for an L4, one for an A100) each came back as a T4; see `registry/card_availability.md` | about 15 minutes with the install (estimate) | about 0.7 (estimate, at 2.73 an hour) |
 | 3 | Part 2 on an L4, a new runtime | about 12 minutes with the install (estimate) | about 0.6 (estimate) |
 | 4 | Send the results file and the balances back | — | 0 |
 
@@ -159,6 +159,17 @@ command. What it did not reach it runs when the same cell is run again.
    So look at the page a minute after *Run all*: if the command is not
    printing tasks, end the runtime by hand.
 8. Write down the balance again.
+
+**When Colab gives another card.** It waits six to thirteen minutes and
+then connects a T4 with the notice "The selected GPU type was not
+available", and rewrites the notebook's runtime type to T4. Do not run
+anything on it; the card check would stop the notebook anyway. End it at
+once with *Runtime → Disconnect and delete runtime* (the trash in *Manage
+sessions* sometimes fails with a "tunnelEndpoint" error), set the type to
+L4 again, and ask again later. Asking for an A100 did not bring an L4 on
+6 December 2026, though it did twice on 5 December. A request cannot be
+cancelled while it allocates: do not close the tab before it has landed
+and been ended, or a card may connect that nobody ends.
 
 **Part 2 is a new runtime.** If Colab hands back the same card, the command
 prints `both sessions ran on the SAME card`; it cannot ask for another.
