@@ -640,6 +640,10 @@ and the margins (OI-13); the judge, where it runs and its terms, the
 constitution's text and the number of comparisons (OI-15); and every figure
 of cost (OI-17).
 
+**The owner accepted FR-RLS-01 to 19 as drafted on 12 December 2026**, with
+the rest of that day's wording. How the preference model is trained stays
+open, as OI-20.
+
 ## Not verified
 
 - Nothing in this brief was run. No memory figure for a second model, for a

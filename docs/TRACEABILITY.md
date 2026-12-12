@@ -143,10 +143,10 @@ no row above. Nothing built here may block them.
 
 FR-DAT-11, FR-TUL, FR-THK and FR-RLS (tool use, thinking and the
 reinforcement-learning stage) were added to the SRS on 12 December 2026,
-with FR-FTN-15 to 23. Of that day's wording the owner has accepted the list
-of reserved tokens in FR-DAT-03. The rest is a proposal until the owner
-accepts it. The owner asked that the reinforcement-learning stage be
-designed first, and decided its design the same day.
+with FR-FTN-15 to 23. The owner accepted that day's wording as drafted,
+on the same day: first the list of reserved tokens in FR-DAT-03, and the
+rest after the reinforcement-learning stage had been designed. None of it
+is built.
 
 NFR-06 is verified by analysis, when the flagship run is sized. What is built
 towards it: a turn squashes the store's history after it has released the

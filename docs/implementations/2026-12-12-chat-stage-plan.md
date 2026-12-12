@@ -17,10 +17,11 @@ comes before G3. Nothing here was run on a GPU. One thing in it has a
 deadline that comes before pretraining: **the Enos tokenizer fixes the
 vocabulary, so every token these stages need has to be reserved before the
 tokenizer is trained** (FR-DAT-03). The owner accepted the list of reserved
-tokens on 12 December 2026. Everything else drafted here is a proposal
-until the owner accepts it. The owner asked that the reinforcement-learning
-stage be designed first, and decided its design the same day from
-[a brief](2026-12-12-rl-stage-design-brief.md). **What this record says of
+tokens on 12 December 2026. Everything else drafted here was a proposal
+until the owner accepted it. The owner asked that the reinforcement-learning
+stage be designed first, decided its design the same day from
+[a brief](2026-12-12-rl-stage-design-brief.md), and then accepted all of
+the day's wording as drafted. **What this record says of
 that stage further down is the draft from before those decisions.** The
 decided design differs from it in the update, in what the judge does and in
 how a step resumes, and it is in the brief and in FR-RLS-01 to 19.
@@ -499,6 +500,7 @@ engineer's recommendation first:
 | What happens if thinking does not help | The thinking test is part of G4, so the release is held | To release with thinking off and say so, which the engineer had recommended |
 | The reserved tokens of FR-DAT-03 | Accepted as listed: 15 with a meaning and 16 spare | To change the list |
 | Whether that acceptance covers the rest of the drafted wording | No: the reinforcement-learning stage is designed first, and the rest is accepted after it. The owner's own answer | The tokens only, with the rest read in the SRS, which the engineer had recommended; everything drafted |
+| The rest of the day's wording, once that stage was designed | Accepted, all of it, as drafted | To read the SRS first, which the engineer had recommended; all except the reinforcement-learning stage |
 
 Also the owner's, the same day, as instructions: the plan for fine-tuning is
 widened; the SRS follows the roadmap on reinforcement learning; Enos gets
@@ -511,8 +513,8 @@ tool test is in G4, so a model that cannot call tools well enough holds the
 release although its behaviour test passes: A-9 and R-12. Whether a model
 at the G3 line can pass is not known.
 
-**The engineer's, within the working rules, as proposals that wait for the
-owner's acceptance:** every requirement of FR-FTN-15 to 23, FR-TUL-01 to 03
+**The engineer's, within the working rules, as proposals, which the owner
+accepted as drafted on 12 December 2026:** every requirement of FR-FTN-15 to 23, FR-TUL-01 to 03
 and 05 to 09, FR-RLS-01 to 12, FR-DAT-11, and FR-THK-01, 03, 04, 06, 07 and 09
 with the measures FR-THK-08 lists; the values marked "(proposed)";
 the format shown above; and the choice to keep

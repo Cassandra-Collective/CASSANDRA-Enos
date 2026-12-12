@@ -194,7 +194,7 @@ The benchmark of FR-BEN-01 to 05 was gate G0 until 5 December 2026. It stays as 
 | FR-DAT-10 | All training and evaluation text shall be English. | Must | Inspection |
 | FR-DAT-11 | Encoding ordinary text, such as a document, a user's message or a tool's result, shall never give a reserved token id. A reserved token shall enter a sequence only through the conversation renderer (FR-FTN-15). | Must | Test |
 
-**The reserved tokens (FR-DAT-03).** The owner accepted this list on 12 December 2026. It fixes which tokens exist. How a conversation uses them is the conversation format (FR-FTN-15), which is still a proposal, as FR-DAT-11 is.
+**The reserved tokens (FR-DAT-03).** The owner accepted this list on 12 December 2026. It fixes which tokens exist. How a conversation uses them is the conversation format (FR-FTN-15). The owner accepted FR-DAT-11 and FR-FTN-15 as drafted on the same day; the layout of the format itself is not fixed by either.
 
 ```
 <|bos|>
@@ -300,7 +300,7 @@ An ablation answers one question at GPT-2 Small size before the answer is paid f
 
 After G3 the base model becomes a chat model through one fine-tuning stage, which also teaches it to call tools (FR-TUL). The behaviour set rides in that stage: conversations that teach identity, honesty about limits, and refusal of clearly harmful requests. No house tone is trained. A reinforcement-learning stage follows (FR-RLS).
 
-FR-FTN-15 to 23 were added on 12 December 2026 and are proposals until the owner accepts them. They say what a sound fine-tuning needs beyond a data mix: one conversation format, a loss on the assistant's tokens only, data that is checked and counted, and a rehearsal at small size.
+FR-FTN-15 to 23 were added on 12 December 2026, and the owner accepted them as drafted the same day. They say what a sound fine-tuning needs beyond a data mix: one conversation format, a loss on the assistant's tokens only, data that is checked and counted, and a rehearsal at small size.
 
 ![The training set and the test suite come from one spec but share no prompts](img/srs-behaviour-set.png)
 
@@ -338,7 +338,7 @@ The suite that judges the behaviour set is written apart from it and checked aga
 
 Enos is taught to call tools in chat fine-tuning. A conversation declares the tools it offers, the assistant asks for one by name with its arguments, and the result is given back to it. Until 12 December 2026 this specification covered tool use only as reserved tokens and a sandbox. The owner then decided to plan it as [minimind](https://github.com/jingyaogong/minimind) has it. Two things here go beyond minimind: a test with registered pass lines, and training conversations in which every call was run on the real tool.
 
-The owner decided on 12 December 2026 that the open-weight generator writes the tool conversations (FR-TUL-04) and that the tool test is part of G4 (FR-FTN-12). The rest of this section is a proposal until the owner accepts it.
+The owner decided on 12 December 2026 that the open-weight generator writes the tool conversations (FR-TUL-04) and that the tool test is part of G4 (FR-FTN-12). The owner accepted the rest of this section as drafted the same day.
 
 | ID | Requirement | Priority | Verified by |
 | --- | --- | --- | --- |
@@ -358,7 +358,7 @@ Enos may write a block of thinking before its answer, to work a task out. The ow
 
 minimind has a think block that the caller switches on or off, and its reinforcement learning rewards the block for its length. Three things here go beyond it: the model's own decision, which is one token and can be read; training text whose answers are checked; and a test of whether thinking makes answers right more often.
 
-The rest of this section is a proposal until the owner accepts it.
+The owner accepted the rest of this section as drafted on 12 December 2026.
 
 | ID | Requirement | Priority | Verified by |
 | --- | --- | --- | --- |
@@ -392,7 +392,7 @@ G4 stays the one release gate, as the owner decided on 12 December 2026. Its tes
 - The supervised stage of the method is the behaviour set in fine-tuning. No model rewrites an answer of Enos's for training.
 - A budget is set after two measurements (FR-RLS-12).
 
-Still open: the judge and its terms, the constitution's text, the learning rate and the penalty's weight, the measures and the margins, and every figure of cost (OI-13, OI-15, OI-17). Where a requirement below states one of the decisions above, that is the owner's. The rest of its wording is a proposal until the owner accepts it.
+Still open: the judge and its terms, the constitution's text, the learning rate and the penalty's weight, the measures and the margins, and every figure of cost (OI-13, OI-15, OI-17). Where a requirement below states one of the decisions above, that is the owner's. The owner accepted the rest of the wording as drafted on 12 December 2026.
 
 | ID | Requirement | Priority | Verified by |
 | --- | --- | --- | --- |
@@ -732,6 +732,7 @@ These are not open decisions, because the four ablations set them: the Enos corp
 - Whether thinking makes a model at the G3 line more often right is not known (A-11). The roadmap gives it as general experience that such a model scores close to zero on GSM8K, and minimind measures no effect of its think block.
 - The reinforcement-learning stage has no cost estimate. The roadmap's 265–500 L4-hours do not include it (OI-17).
 - The reserved tokens were accepted on 12 December 2026. No tokenizer has been trained with them, and the Enos tokenizer is not built.
+- The owner accepted the rest of the wording of 12 December 2026 as drafted, on that day: FR-DAT-11, FR-FTN-15 to 23, FR-TUL-01 to 09, FR-THK-01 to 09, FR-RLS-01 to 19 and the rows that follow from them. Acceptance fixes what is to be built. None of it is built, the values marked "(proposed)" stay defaults, and OI-12, OI-13, OI-15 and OI-17 to OI-20 stay open.
 - The design of the reinforcement-learning stage was decided on 12 December 2026 from a brief whose figures are arithmetic on G0's measurements. Nothing of the stage exists or was run. How fast the model writes is not measured, and there is no inference engine to measure it with.
 - How well a preference model does when it is trained on a few thousand comparisons at this size is not known (A-12). The papers the alignment part follows trained theirs on hundreds of thousands, at up to 52B parameters, and report policies that over-optimised against them. Their appendices were not read.
 
