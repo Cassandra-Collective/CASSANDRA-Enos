@@ -644,6 +644,30 @@ of cost (OI-17).
 the rest of that day's wording. How the preference model is trained stays
 open, as OI-20.
 
+**Two further decisions by the owner, later on 12 December 2026.**
+
+- **The penalty is taken from the reward, as the paper does.** The brief
+  had put 1 (b) in minimind's form, where the penalty is added to the
+  loss, and had left the form open. In the paper's form each answer's
+  reward is lessened by a weight times how far the answer has moved from
+  the starting checkpoint: the sum, over its tokens, of the log of the
+  probability a token was drawn with less the log of the probability the
+  starting checkpoint gives it. Both numbers are known once the answer is
+  written, so the trainer needs the weight per token and no second term in
+  its loss. The paper's weight of 0.001 is the starting value, as a
+  proposal; the weight itself stays in OI-13.
+- **The labels for helpfulness are hybrid.** In place of the answer 2 (b)
+  of the four further questions, every comparison by hand: the team labels
+  a part by hand, and the judge labels the rest, which was option (a)
+  there. The paper used people's labels only for helpfulness, and names a
+  mix of people's and a model's labels as something it could do and did
+  not. As proposals: the team's part is drawn at random and its size is
+  registered beforehand; where both have labelled a comparison the team's
+  label counts; and the agreement between the two is recorded. How many the
+  team labels is open, in OI-15.
+
+FR-RLS-16 and FR-RLS-18 state both.
+
 ## Not verified
 
 - Nothing in this brief was run. No memory figure for a second model, for a
