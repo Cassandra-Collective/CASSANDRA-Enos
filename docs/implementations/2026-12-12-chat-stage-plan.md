@@ -2,7 +2,7 @@
 
 12 December 2026 · FR-DAT-03, FR-DAT-11, FR-FTN-02, FR-FTN-03, FR-FTN-12,
 FR-FTN-14 to 23, FR-TUL-01 to 09, FR-THK-01 to 09, FR-RLS-01 to 13,
-FR-REP-06, OI-6, OI-12 to OI-19 · no code changed · committed on the branch `chat-stage-plan`, not pushed
+FR-REP-06, OI-6, OI-12 to OI-19 · no code changed · committed on the branch `chat-stage-plan`, pushed as a pull request into `main`
 
 > This record holds the owner's decisions of 12 December 2026 and the
 > wording drafted from them for the SRS and the roadmap. Its part on
