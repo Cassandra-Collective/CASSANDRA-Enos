@@ -670,11 +670,14 @@ these stages need (FR-DAT-03). The owner accepted that list the same day:
 31 tokens, 16 of them spare. It is committed on the branch
 `chat-stage-plan` and not pushed.
 
-**Next, by the owner's decision of 12 December 2026: the design of the
-reinforcement-learning stage** (OI-13 to OI-15, OI-17), as a brief with
-options and their costs, each put to the owner. The rest of that day's
-wording is accepted only after it, so every requirement of FR-TUL, FR-THK,
-FR-RLS and FR-FTN-15 to 23 is still a proposal.
+**Next in the chat stage's plan, by the owner's decision of 12 December
+2026: the design of the reinforcement-learning stage** (OI-13 to OI-15,
+OI-17), as a brief with options and their costs, each put to the owner. It
+is work on paper and displaces nothing on the path to G1: the trial's L4
+sessions, the acceptance test and G1's preparation stay where they were.
+The rest of that day's wording is accepted only after it, so every
+requirement of FR-TUL, FR-THK, FR-RLS and FR-FTN-15 to 23 is still a
+proposal.
 
 Still to ask the owner, when it starts to block:
 
