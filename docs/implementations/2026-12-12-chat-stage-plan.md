@@ -18,8 +18,12 @@ deadline that comes before pretraining: **the Enos tokenizer fixes the
 vocabulary, so every token these stages need has to be reserved before the
 tokenizer is trained** (FR-DAT-03). The owner accepted the list of reserved
 tokens on 12 December 2026. Everything else drafted here is a proposal
-until the reinforcement-learning stage is designed, by the owner's decision
-of the same day.
+until the owner accepts it. The owner asked that the reinforcement-learning
+stage be designed first, and decided its design the same day from
+[a brief](2026-12-12-rl-stage-design-brief.md). **What this record says of
+that stage further down is the draft from before those decisions.** The
+decided design differs from it in the update, in what the judge does and in
+how a step resumes, and it is in the brief and in FR-RLS-01 to 19.
 
 Every fact about another project carries a label:
 
@@ -607,6 +611,10 @@ Not verified:
   "Reinforcement-learning stage", FR-DAT-03 and FR-DAT-11, open issues
   OI-12 to OI-19.
 - [Roadmap](../ROADMAP.md): "After pretraining" and "Open questions".
+- [The reinforcement-learning stage: constraints, options and questions](2026-12-12-rl-stage-design-brief.md),
+  the brief from which the owner decided that stage's design on the same
+  day. FR-RLS-01 to 13, as this record describes them, became FR-RLS-01 to
+  19 with those decisions.
 - [The decisions of 5 December 2026](2026-12-05-paid-compute-decisions.md),
   the last record of this kind.
 - [minimind](https://github.com/jingyaogong/minimind) and

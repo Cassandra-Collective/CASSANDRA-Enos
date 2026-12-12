@@ -4,7 +4,7 @@
 
 Revised on 5 December 2026 after the owner's decisions of that day: compute is bought on one account, and the estimate is now 265–500 L4-hours. See [the decision record](implementations/2026-12-05-paid-compute-decisions.md), which also lists the places below that still describe the earlier plan. The text of 1 December is in the repository's history.
 
-Revised on 12 December 2026 after the owner's decisions of that day, which followed a comparison with [minimind](https://github.com/jingyaogong/minimind): tool use is planned as minimind has it, with its test in G4; the reinforcement-learning stage has two parts, tool tasks first and then alignment; and adaptive thinking is added, with the model deciding when to think and its test in G4. See [the record](implementations/2026-12-12-chat-stage-plan.md). The owner accepted the tokenizer's reserved tokens the same day. The rest of the wording drafted that day waits until the reinforcement-learning stage is designed. That design is work on paper and displaces nothing on the path to G1.
+Revised on 12 December 2026 after the owner's decisions of that day, which followed a comparison with [minimind](https://github.com/jingyaogong/minimind): tool use is planned as minimind has it, with its test in G4; the reinforcement-learning stage has two parts, tool tasks first and then alignment; and adaptive thinking is added, with the model deciding when to think and its test in G4. See [the record](implementations/2026-12-12-chat-stage-plan.md). The owner accepted the tokenizer's reserved tokens the same day, and decided the design of the reinforcement-learning stage from [a brief of options](implementations/2026-12-12-rl-stage-design-brief.md). The rest of the wording drafted that day waits for the owner's acceptance. All of it is work on paper and displaces nothing on the path to G1.
 
 Cassandra Enos is a dense language model to be trained on Google Colab compute bought on one account, its cost shared by a team of four students. The goal is to beat OpenAI's original 1.5B-parameter GPT-2 on the CORE benchmark and release the result as a small chat model. Nothing in this plan has been run yet.
 
@@ -158,7 +158,7 @@ Cassandra Enos is released as a chat model that can call tools. G3 is measured o
 1. Pretraining gives a base model that only continues text. G3 is measured here.
 2. Chat fine-tuning turns it into an assistant and teaches it to call tools. [nanochat](https://github.com/karpathy/nanochat) does this in one supervised stage that teaches the conversation tokens, tool use and multiple choice.
 3. A small behaviour set rides in the fine-tuning data.
-4. A reinforcement-learning stage follows, in two parts: tool tasks, where a rule checks the answer, and then alignment, where an outside judge scores the answer against the team's constitution.
+4. A reinforcement-learning stage follows, in two parts: tool tasks, where a rule checks the answer, and then alignment, where the reward comes from a preference model of the team's own, trained on an outside judge's comparisons of Enos's answers against the team's constitution.
 5. Chat evaluation, a behaviour test, a tool test and a thinking test, then release with a report of what was and was not tested. A model from the reinforcement-learning stage is released only if it passes G4 and beats the one before it. Otherwise the last model that passed is released.
 
 **The behaviour set.**
@@ -179,7 +179,18 @@ Cassandra Enos is released as a chat model that can call tools. G3 is measured o
 | What the test checks | Held-out tool tasks graded by rules, with pass lines registered beforehand: calls well formed, the right tool with the right arguments, the final answer right, and no call where none is needed. It is part of G4 |
 | What it costs in context | Measured with the GPT-2 vocabulary: eight tools declared as JSON schemas take 744 tokens, 36% of a 2,048-token context, and 173 tokens as one line each. The plan is the compact form |
 
-**The reinforcement-learning stage.** Two parts, tool tasks first: decided by the owner on 12 December 2026. The alignment part is the stage of the constitutional method chosen on 2 December 2026. G4 stays the one release gate, and the fine-tuned model is the fallback. The algorithm, the judge and the cost are not designed. The owner decided the same day that the stage is designed before the rest of that day's wording is accepted. The design is work on paper and displaces nothing on the path to G1.
+**The reinforcement-learning stage.** Two parts, tool tasks first, with G4 the one release gate and the fine-tuned model the fallback: decided by the owner on 12 December 2026. The alignment part is the stage of the constitutional method chosen on 2 December 2026. The owner decided the stage's design the same day, from [a brief of options and their costs](implementations/2026-12-12-rl-stage-design-brief.md). It is work on paper and displaces nothing on the path to G1.
+
+| Question | Plan |
+| --- | --- |
+| The update | A policy gradient inside the one trainer, with a penalty that holds the model near the checkpoint it started from. It is not PPO, which the paper used: in the form with a second model PPO does not fit an L4 |
+| What a tool task pays | Credit in steps, all of it for being right: the calls the task needs, their arguments, and the final answer, which is worth most |
+| How it resumes | A step is whole or not at all. Its answers are written to the store before the update, so a step done again uses the same answers |
+| The alignment reward | As in the Constitutional AI paper: the judge compares two of Enos's answers under one principle of the constitution, and a preference model of the team's own is trained on those comparisons. The team labels the comparisons for helpfulness by hand, as the paper had people do |
+| The supervised stage | The behaviour set in fine-tuning. No model rewrites an answer of Enos's |
+| The budget | Set after two measurements: how fast the flagship writes on an L4, and the success rates at a rehearsal at small size |
+
+Not chosen: the judge and its terms, the constitution's text, the learning rate, and how many comparisons the team can label.
 
 **Thinking.** Decided by the owner on 12 December 2026: Enos may write a block of thinking before its answer. minimind has such a block, switched on or off by the caller.
 
@@ -196,6 +207,7 @@ What to expect:
 - The assistant will be modest. nanochat's own README compares chatting with its GPT-2-grade model to chatting with a small child.
 - Tool use at this size is expected to be narrow. minimind's README says its own generalisation is still limited, which is why the tool test also measures tools the model never saw in training.
 - Thinking may turn out to be form only at this size. minimind measures no effect of its think block, and a model at the G3 line is expected to score close to zero on GSM8K. The thinking test is part of G4, so a block that does not help holds the chat release.
+- The preference model will be far weaker than the one in the paper it follows: a few thousand comparisons where the paper had hundreds of thousands, at 931M parameters where it had 52B. Both papers report policies that over-optimised against their preference model. Here the model is tested before it is used, and a penalty holds the policy near where it started.
 - Alignment at this size is behaviour shaping through data and testing. A small refusal set tends to cause over-refusal, which is why the suite tests both directions.
 
 Proposed and not yet decided: the rest of the fine-tuning data follows nanochat's mix (SmolTalk plus its task sets).
@@ -223,7 +235,7 @@ Ten questions are open and one is settled. None blocks G0.
 - [ ] Which open-weight model expands the seed conversations and writes the tool conversations, after a licence check
 - [ ] The rest of the fine-tuning data mix
 - [ ] Whether chat fine-tuning runs at a longer context than pretraining, 4,096 or 8,192 tokens as candidates, so the chat model is useful for chosen tasks. Raised by the owner on 2 December 2026. It waits on the choice of use cases, on long training examples, and on a memory measurement on an L4. The gates G1 to G3 keep their own context lengths
-- [ ] The design of the alignment pass as the full constitutional method: a written constitution, a supervised stage and a reinforcement learning stage against a preference model. The owner chose the method on 2 December 2026, with an outside model as judge of answers that Enos writes; the judge writes no training text. Not designed. Open: the supervised stage without rewritten answers, the judge model and its terms of use, the cost, and whether the reinforcement learning stage can drive the one trainer. Since 12 December 2026 the stage has a tool-task part before the alignment part, G4 stays the one release gate, and the SRS specifies the stage as FR-RLS. The 10–25 hour estimate for G4 still covers fine-tuning and evaluation only
+- [ ] The design of the alignment pass as the full constitutional method: a written constitution, a supervised stage and a reinforcement learning stage against a preference model. The owner chose the method on 2 December 2026, with an outside model as judge of answers that Enos writes; the judge writes no training text. The owner decided its design on 12 December 2026: the judge compares pairs of Enos's answers, a preference model of the team's own is trained on those comparisons and on comparisons the team labels by hand for helpfulness, and the reinforcement-learning stage runs against it inside the one trainer, after a tool-task part. The supervised stage is the behaviour set, without rewritten answers. G4 stays the one release gate, and the SRS specifies the stage as FR-RLS. Still open: the judge model and its terms of use, the constitution's text, how many comparisons the team can label, and the cost, which is set after two measurements. The 10–25 hour estimate for G4 still covers fine-tuning and evaluation only
 - [ ] Pass lines for the tool test, and whether its measures on tools unseen in training carry any
 - [ ] Pass lines for the thinking test, and which of its measures carry one. The owner decided the design on 12 December 2026: the model decides, the caller can overrule it, and the test is part of G4
 
@@ -240,7 +252,8 @@ Nothing in this plan has been run; it rests on published figures and arithmetic.
 - The MoE results quoted under Out of scope come from other backbones, optimizers and hardware.
 - What minimind does was read in its repository on 12 December 2026: its training scripts, its data loader, its chat template and its tool script. Its figures are its README's, and the record says which files were not read.
 - The token counts for tool lists were measured once, on a CPU, with the GPT-2 vocabulary, on text written for the purpose. Enos's own tokenizer is not built.
-- Whether a model at the G3 line can pass a tool test, or is more often right for thinking, is not known. The reinforcement-learning stage has no design and no cost estimate.
+- Whether a model at the G3 line can pass a tool test, or is more often right for thinking, is not known. The reinforcement-learning stage is designed on paper and has no cost estimate: how fast the model writes has not been measured, and no code for writing text exists.
+- What the Constitutional AI paper and the paper it builds on do was read in their HTML versions on 12 December 2026, without their appendices. How well a preference model works at this size, on a few thousand comparisons, is not known.
 - No prior-work survey has been done for the four ablations.
 - That small refusal sets tend to cause over-refusal is general experience, not a cited result, and no model's licence terms were read for the seed expansion.
 - Cassandra's own figures come from its public repositories and model card as read on 1 December 2026.
@@ -255,3 +268,4 @@ Sources:
 - [Qwen2.5-0.5B model card](https://huggingface.co/Qwen/Qwen2.5-0.5B) and the [Qwen2.5 blog](https://qwenlm.github.io/blog/qwen2.5-llm): the comparison under Why train from scratch
 - [OLMoE](https://arxiv.org/abs/2409.02060) and [Slicing and Dicing](https://arxiv.org/abs/2605.11689): the MoE evidence under Out of scope
 - [minimind](https://github.com/jingyaogong/minimind): tool use, reinforcement learning and thinking in a 64M model, compared on 12 December 2026
+- [Constitutional AI](https://arxiv.org/abs/2212.08073) and [the paper it builds on](https://arxiv.org/abs/2204.05862): the form of the alignment part of the reinforcement-learning stage

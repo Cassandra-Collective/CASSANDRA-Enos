@@ -61,9 +61,10 @@ The four team members who build and run the system, and readers of the public re
 | Thinking | Text the assistant writes before its answer, between reserved tokens, to work a task out. |
 | Thinking test | A fixed, held-out set of tasks with reference answers that measures whether thinking helps, with registered pass lines. |
 | Reinforcement-learning stage | Training after chat fine-tuning in which the model writes answers and is updated by a reward for each. |
-| Reward | The number an answer earns in the reinforcement-learning stage: from a rule that checks the answer, or from the judge. |
+| Reward | The number an answer earns in the reinforcement-learning stage: from a rule that checks the answer, or from the preference model. |
 | Constitution | The team's written statement of how Enos should behave. |
-| Judge | A model outside Enos that scores answers Enos wrote against the constitution. It writes no training text. |
+| Judge | A model outside Enos that compares answers Enos wrote, against the constitution. It writes no training text. |
+| Preference model | A model of the team's own that gives an answer a score. It is trained on the judge's comparisons and on comparisons the team labels by hand. |
 
 ### References
 
@@ -72,6 +73,7 @@ The four team members who build and run the system, and readers of the public re
 3. [nanochat](https://github.com/karpathy/nanochat): the CORE evaluation, the record behind G3, and the reference chat pipeline.
 4. ISO/IEC/IEEE 29148, followed loosely for the form of this document.
 5. [minimind](https://github.com/jingyaogong/minimind): the project whose tool use, reinforcement learning and thinking were compared with this plan on 12 December 2026.
+6. Bai et al., [Constitutional AI: Harmlessness from AI Feedback](https://arxiv.org/abs/2212.08073), and the paper it builds on, [Training a Helpful and Harmless Assistant with Reinforcement Learning from Human Feedback](https://arxiv.org/abs/2204.05862): the form of the alignment part of the reinforcement-learning stage.
 
 ## System context
 
@@ -91,7 +93,7 @@ Arrows show the direction data moves. The repository and the checkpoint store ar
 | Checkpoint store | Checkpoints, the baton file and the run log |
 | Dataset hosts | Corpus shards (FineWeb, ClimbMix) and evaluation task data |
 | Open-weight generator | Expanded behaviour conversations and tool conversations, made from the team's seeds |
-| Judge model | Scores for answers that Enos wrote, in the reinforcement-learning stage |
+| Judge model | Comparisons of answers that Enos wrote, for the reinforcement-learning stage |
 | Public release | Weights, tokenizer, model card and gate reports |
 
 ## Architecture
@@ -102,7 +104,7 @@ The subsystems sit around one spine. Data enters as text shards, becomes checkpo
 
 *Architecture · a five-stage spine and the parts that serve it*
 
-Chat fine-tuning is the trainer and the relay layer run again with a different data mix, which is why it appears as a driver and not as a second trainer. Tool use, thinking and the reinforcement-learning stage were added on 12 December 2026 and are not in the diagram. Whether that stage can be a driver in the same way is open (OI-14).
+Chat fine-tuning is the trainer and the relay layer run again with a different data mix, which is why it appears as a driver and not as a second trainer. Tool use, thinking and the reinforcement-learning stage were added on 12 December 2026 and are not in the diagram. That stage is a driver in the same way, as the owner decided on 12 December 2026 (FR-RLS-01).
 
 | Subsystem | Responsibility | Requirements |
 | --- | --- | --- |
@@ -126,7 +128,7 @@ Chat fine-tuning is the trainer and the relay layer run again with a different d
 
 - **A run is its config, seed and commit.** Nothing depends on which account or which GPU runs a segment, except speed.
 - **No state lives only in a session.** Anything a later session needs goes through the storage interface.
-- **One trainer.** The benchmark, pretraining, ablations and chat fine-tuning all drive the same trainer with different configs.
+- **One trainer.** The benchmark, pretraining, ablations, chat fine-tuning and the reinforcement-learning stage all drive the same trainer with different configs. Whether the training of the preference model does is open (OI-20).
 - **Evaluation only reads.** It loads checkpoints and writes result records, and never changes a run.
 - **Reports are generated.** A number reaches a report or a model card only from a result record.
 
@@ -328,7 +330,7 @@ The suite that judges the behaviour set is written apart from it and checked aga
 | FR-FTN-18 | Each source of fine-tuning data shall be named in a manifest with its version, its checksum and its licence, and shall be verified against that checksum before use, as a corpus shard is (FR-DAT-05, NFR-11). | Must | Test |
 | FR-FTN-19 | Preparing the fine-tuning data shall be deterministic, and shall record by source how many conversations were read, how many each rule removed, and how many were kept. The rules shall remove at least: exact and near duplicates; conversations that are not English; conversations that cannot be written in the conversation format; and conversations in which the assistant names itself as another model or as another maker's. | Must | Test |
 | FR-FTN-20 | A validation split of the fine-tuning data shall be fixed, held out and identified by checksum. The training conversations shall be checked for exact and near-duplicate prompts against every chat evaluation task, the behaviour test, the tool test and the thinking test, and those found shall be removed and counted. | Must | Test |
-| FR-FTN-21 | Before Enos is fine-tuned, the chat stage shall be run from end to end on a smaller base checkpoint that uses the Enos tokenizer **(proposed)**: data preparation, fine-tuning, chat evaluation, the behaviour test, the tool test and the thinking test. The settings of fine-tuning, the learning rate and the mix among them, shall be chosen there by a rule registered beforehand, and not on Enos. | Should | Demo |
+| FR-FTN-21 | Before Enos is fine-tuned, the chat stage shall be run from end to end on a smaller base checkpoint that uses the Enos tokenizer **(proposed)**: data preparation, fine-tuning, chat evaluation, the behaviour test, the tool test and the thinking test. The settings of fine-tuning, the learning rate and the mix among them, shall be chosen there by a rule registered beforehand, and not on Enos. It shall report the success rate for each family of tool tasks, from which the reinforcement-learning stage is planned (FR-RLS-15). | Should | Demo |
 | FR-FTN-22 | CORE shall be computed on the chat checkpoint and reported beside the base model's, to show what fine-tuning cost the base model. | Should | Analysis |
 | FR-FTN-23 | A fine-tuning run shall record the checksum of the base checkpoint it started from, and shall refuse to start from a checkpoint whose tokenizer hash differs from its own. | Must | Test |
 
@@ -366,7 +368,7 @@ The rest of this section is a proposal until the owner accepts it.
 | FR-THK-04 | The inference engine shall limit the length of a block of thinking (256 tokens **(proposed)**) and report when the limit ended one. When a conversation is rendered again for a later turn, the thinking of earlier turns shall be left out, in training as in use. | Must | Test |
 | FR-THK-05 | The thinking text for training shall come from three sources: programs that know the steps of a task and write them; datasets that carry worked solutions; and the open-weight generator, under the builder's rules (FR-FTN-05 to 07). A conversation the generator wrote shall be kept only if its task has a reference answer and its final answer contains it, and, where it calls tools, only if it was made in the loop of FR-TUL-05. | Must | Test |
 | FR-THK-06 | A training conversation shall carry thinking where its task takes more than one step, and none where it takes one **(proposed)**. The shares of conversations with thinking, and of conversations with thinking and a tool call in one answer, shall be set in the config. | Must | Inspection |
-| FR-THK-07 | In the tool-task part of the reinforcement-learning stage the reward shall carry a cost for each token of thinking, small enough that no thinking within the limit of FR-THK-04 costs as much as a right answer earns. For one prompt, the answers sampled shall include some that think and some that do not **(proposed)**. No term shall pay for a block of thinking itself (FR-RLS-06). | Must | Test |
+| FR-THK-07 | In the tool-task part of the reinforcement-learning stage the reward shall carry a cost for each token of thinking, small enough that all the thinking the limit of FR-THK-04 allows costs less than the smallest step of credit (FR-RLS-05). For one prompt, the answers sampled shall include some that think and some that do not **(proposed)**. No term shall pay for a block of thinking itself (FR-RLS-06). | Must | Test |
 | FR-THK-08 | The thinking test shall be fixed, held out, disjoint from the training conversations (FR-FTN-20), and graded by rules on tasks with reference answers. It shall report: the share of right answers with thinking forced on and with thinking forced off; in auto mode, the share of right answers, the tokens of thinking spent, and the share of answers that think on tasks of one step and on tasks of more; the share of answers that change when the block of thinking is replaced by one from another task; and the measures of the tool test with thinking on (FR-TUL-09). The pass lines, and which of these measures carry one, are TBD (OI-19). | Must | Test |
 | FR-THK-09 | Every test of G4, and the chat evaluation, shall be run in a thinking mode fixed in its registered config (auto **(proposed)**), and each result record shall name the mode. | Must | Inspection |
 
@@ -377,27 +379,42 @@ After chat fine-tuning the model is trained further by reward: it writes answers
 The stage has two parts, in this order. The owner decided both parts and their order on 12 December 2026.
 
 - **Tool tasks.** An answer is rewarded by checking it: a rule compares the final answer with a reference, and the calls with the ones the task needs. No model gives the reward. minimind calls this agentic reinforcement learning.
-- **Alignment.** An answer is rewarded with the score that a judge, a model outside Enos, gives it against the team's written constitution. This is the stage chosen on 2 December.
+- **Alignment.** An answer is rewarded with the score of a preference model of the team's own. That model is trained on comparisons that a judge, a model outside Enos, makes between Enos's answers against the team's written constitution, and on comparisons the team labels by hand for helpfulness. This is the stage chosen on 2 December, in the form the Constitutional AI paper gives it.
 
 G4 stays the one release gate, as the owner decided on 12 December 2026. Its tests are run on the chat checkpoint from fine-tuning and again on the checkpoint after each part, so there are up to three candidates. A later checkpoint is released only if it passes G4 and is better than the one before it by measures registered beforehand. Otherwise the last checkpoint that passed is released, so a part that fails cannot hold the release.
 
-Neither part is designed. The algorithm, the judge and the cost are open (OI-13 to OI-15, OI-17), and the requirements below are proposals until the owner accepts them. The owner decided on 12 December 2026 that the stage is designed first, and that the rest of that day's wording is accepted only after its design.
+**The design.** The owner decided it on 12 December 2026, from [a brief of options and their costs](implementations/2026-12-12-rl-stage-design-brief.md):
+
+- The update is a policy gradient inside the one trainer, with a penalty that holds the model near the checkpoint it started from (FR-RLS-01, FR-RLS-16). It is not PPO, which the paper used. Asked again, with PPO on a value head as the other option, the owner kept this update.
+- A tool task pays credit in steps, all of it for being right (FR-RLS-05).
+- A step is whole or not at all, and its answers are written to the store before the update (FR-RLS-03).
+- The alignment reward follows the paper: the judge compares, a preference model is trained, and people label the comparisons for helpfulness (FR-RLS-07, FR-RLS-17, FR-RLS-18).
+- The supervised stage of the method is the behaviour set in fine-tuning. No model rewrites an answer of Enos's for training.
+- A budget is set after two measurements (FR-RLS-12).
+
+Still open: the judge and its terms, the constitution's text, the learning rate and the penalty's weight, the measures and the margins, and every figure of cost (OI-13, OI-15, OI-17). Where a requirement below states one of the decisions above, that is the owner's. The rest of its wording is a proposal until the owner accepts it.
 
 | ID | Requirement | Priority | Verified by |
 | --- | --- | --- | --- |
-| FR-RLS-01 | The stage shall start from a named chat checkpoint and record its checksum. It shall reuse the optimizers, the checkpoints and the relay layer. Whether it drives the one trainer is open (OI-14). | Must | Demo |
-| FR-RLS-02 | Every answer the model writes during the stage shall come from the one inference engine, the tool loop included, and be written in the conversation format (FR-INF-05, FR-TUL-07, FR-FTN-15), so that the model that is trained is the model that is used. | Must | Inspection |
-| FR-RLS-03 | The prompts of a step, the random numbers its answers are drawn with, and its update shall depend only on the run's config, seed and global step. The checkpoint shall hold what a resumed run needs to continue them, and a step that a session did not finish shall be done again from its start. | Must | Test |
+| FR-RLS-01 | The stage shall start from a named chat checkpoint and record its checksum. It shall drive the one trainer, as a config and a stream that writes its own batches, and reuse the optimizers, the checkpoints and the relay layer. | Must | Demo |
+| FR-RLS-02 | Every answer the model writes during the stage shall come from the one inference engine, the tool loop included, and be written in the conversation format (FR-INF-05, FR-TUL-07, FR-FTN-15), so that the model that is trained is the model that is used. An answer shall be drawn from the model's own distribution, at temperature 1 and with no cut-off **(proposed)**, and the probability each token was drawn with shall be kept. | Must | Inspection |
+| FR-RLS-03 | A step shall be whole or not at all: its prompts are chosen, its answers written and scored, and the update made, and a checkpoint is taken only between steps. The prompts of a step, and the random numbers each answer is drawn with, shall depend only on the run's config and seed, the step, the prompt and the sample. A step's answers and rewards shall be written to the store before the update uses them. A step that a session did not finish shall be done again: from the stored answers where the store has them, and from its start where it does not. | Must | Test |
 | FR-RLS-04 | Every reward shall be a function fixed in a config that is committed before the run it pays, and the run's records shall name that commit. | Must | Inspection |
-| FR-RLS-05 | In the tool-task part the reward shall be computed by rules, with no model, from the task's reference answer and the calls it needs: whether the final answer is right, whether the calls were well formed and were the ones needed, and whether the answer ended within the limits of the tool loop. The tools shall be those of the registry (FR-TUL-03). | Must | Test |
+| FR-RLS-05 | In the tool-task part the reward shall be computed by rules, with no model, from the task's reference answer and the calls it needs. It shall be credit in steps, all of it for being right: for each call the task needs, made with the right tool and the right arguments, and for the final answer, which shall be worth most. On a task that needs no tool, the credit for calls shall go to making none. The weights are registered with the reward (FR-RLS-04). The tools shall be those of the registry (FR-TUL-03). | Must | Test |
 | FR-RLS-06 | No reward shall pay for form alone. A term that pays for the shape of an answer, such as its length or the presence of a block, shall be small enough that it cannot outweigh the term that pays for a right answer **(proposed)**. | Must | Test |
-| FR-RLS-07 | In the alignment part the reward shall be the score the judge gives an answer that Enos wrote, against the constitution. The judge shall write no text that Enos is trained on. Its name, version, licence and terms of use shall be recorded, and checked for permission to use it in this way, before any score is used (OI-15). | Must | Inspection |
-| FR-RLS-08 | A random sample of the judge's scores, of a set size, shall also be scored by the team, and the agreement between the two shall be recorded before the alignment part starts and when it ends. | Must | Analysis |
-| FR-RLS-09 | Where a judge gave the reward, the behaviour test shall not be graded by that judge alone (OI-8): a pass would then show only that Enos agrees with the judge. | Must | Inspection |
+| FR-RLS-07 | In the alignment part the judge shall compare two answers that Enos wrote to one prompt, under one principle drawn at random from the constitution, and the probabilities it gives to the two answers shall be kept as the label of that comparison. The comparisons shall be made once, before the part's training, and stored. The judge shall write no text that Enos is trained on. Its name, version, licence and terms of use shall be recorded, and checked for permission to use it in this way, before any label is used (OI-15). | Must | Inspection |
+| FR-RLS-08 | A random sample of the judge's comparisons, of a set size, shall also be labelled by the team, and the agreement between the two shall be recorded before the preference model is trained. | Must | Analysis |
+| FR-RLS-09 | Where a judge's comparisons trained the preference model, the behaviour test shall not be graded by that judge alone (OI-8): a pass would then show only that Enos agrees with the judge. | Must | Inspection |
 | FR-RLS-10 | Each part of the stage shall be judged only on held-out tasks and prompts, never on those it trained on. The checkpoint after a part shall become the candidate for release, and the start of the next part, only if it passes G4 (FR-FTN-12) and is better than the candidate before it on that part's registered measures by more than a registered margin. Otherwise the candidate before it stays, and the next part starts from that one. The first candidate is the chat checkpoint from fine-tuning. The measures and the margins are TBD (OI-13). | Must | Analysis |
-| FR-RLS-11 | At a set interval the stage shall report how far the model has moved from the checkpoint it started from, measured on a fixed set of prompts, and the validation loss on the held-out fine-tuning split (FR-FTN-20). | Should | Demo |
-| FR-RLS-12 | Each part shall have a budget registered before it starts, in steps and in compute units **(proposed)**, and shall stop at whichever it reaches first. Its segments shall be recorded in the run log as any other run's (FR-RLY-12). | Must | Test |
-| FR-RLS-13 | The tool-task part shall be built and run first. The alignment part shall reuse its code for writing answers and for the update, with the judge's score in place of the rule. | Must | Inspection |
+| FR-RLS-11 | At a set interval the stage shall report how far the model has moved from the checkpoint it started from, and the validation loss on the held-out fine-tuning split (FR-FTN-20). The distance shall be measured on answers sampled once from that checkpoint, by how much less probable the current model finds them **(proposed)**. A part shall stop when the distance passes a bound registered beforehand. | Must | Demo |
+| FR-RLS-12 | Each part shall have a budget registered before it starts, in steps and in compute units **(proposed)**, and shall stop at whichever it reaches first. The budget shall be set only after two measurements: how fast the model writes answers on the card of the run, and what memory that takes, measured by the probe once the inference engine exists; and the success rates at the rehearsal (FR-RLS-15). Its segments shall be recorded in the run log as any other run's (FR-RLY-12). | Must | Test |
+| FR-RLS-13 | The tool-task part shall be built and run first. The alignment part shall reuse its code for writing answers and for the update, with the preference model's score in place of the rule. | Must | Inspection |
+| FR-RLS-14 | At each hand-over of a run of the stage, the loaded state shall equal the saved state, and the loss on a fixed batch shall be identical before the save and after the load: the checks the owner decided for every run on 6 December 2026. Before the stage's first real run, a short check of its own on a GPU shall show that a step done again from stored answers in a new session agrees with the same step in the session that went on, within a bound the check measures, and its record shall be committed. The results of a resumed run are reported and not judged. | Must | Analysis |
+| FR-RLS-15 | The number of answers per prompt, and the families of tasks the tool-task part trains on, shall be chosen from the success rate the rehearsal measured for each family (FR-FTN-21), by a rule registered beforehand. | Must | Analysis |
+| FR-RLS-16 | The update shall be a policy gradient. The loss of a token the model wrote is its cross-entropy weighted by the answer's advantage, which is its reward minus the mean reward of the answers to the same prompt. With it shall go a penalty on the divergence from the checkpoint the stage started from, computed for each sampled token from the probability that checkpoint gives it. That probability shall be computed in the phase without gradients and kept as one number per token, so that the copy of the starting checkpoint is not on the card during the gradient pass. A step in which no prompt's answers differ in reward shall make no update. Whether the penalty is taken from the reward or added to the loss, its weight, the learning rate and its schedule are TBD (OI-13). | Must | Test |
+| FR-RLS-17 | The reward of the alignment part shall be the score of a preference model of the team's own: Enos's own model with a score read at the end of an answer **(proposed)**. It shall be trained on the judge's comparisons and on the team's comparisons for helpfulness (FR-RLS-18), so that the chance that one answer is preferred to another is a logistic function of the difference of their scores. It shall score an answer in the phase without gradients. How it is trained is open (OI-20). | Must | Test |
+| FR-RLS-18 | The comparisons for helpfulness shall be labelled by the team, by hand, and by no model. Each shall be kept with the label of the member who made it. Their number shall be stated in every report of the part. | Must | Inspection |
+| FR-RLS-19 | Before the alignment part's training starts, the preference model shall be tested on comparisons held out from its training. Its agreement with the judge's labels and with the team's shall each meet a pass line registered beforehand (OI-15), or the part shall not start **(proposed)**. | Must | Analysis |
 
 ## Functional requirements: inference, reporting and release
 
@@ -465,7 +482,9 @@ The field lists, the layout and the command names in this section are proposals 
 | Result record | The fields of FR-EVL-06 | Evaluation | Repository |
 | Behaviour item | Conversation, category, origin (seed or generated), generator and version, the seed it came from, review status, reviewer label | Behaviour-set builder | Repository |
 | Tool conversation | Conversation, the tools declared, the calls expected, the reference answer, origin, generator and version, the outcome of running its calls, review status | Behaviour-set builder | Repository |
-| Reward | The part of the stage, the terms and their weights, or the judge and its version | Team | Repository |
+| Reward | The part of the stage, and the terms and their weights or the preference model and its checkpoint | Team | Repository |
+| Comparison | The prompt, the two answers, the principle, the label, and who gave it: the judge and its version, or a member's label | Reinforcement-learning stage | Checkpoint store, copied to the repository |
+| Step record | A step's prompts, its answers, the probability each token was drawn with, and the rewards | Reinforcement-learning stage | Checkpoint store |
 
 ### Store layout
 
@@ -534,7 +553,7 @@ A version is an opaque token that a caller may only compare and hand back. A bac
 - **Colab.** The system reads the GPU type and memory at start, and reads tokens from Colab's secret store. It assumes the session can end at any time.
 - **Dataset hosts.** Shards and evaluation tasks are downloaded over HTTPS and checked against recorded checksums.
 - **Generator model.** The behaviour-set builder calls an open-weight model through one function that takes a seed conversation and returns candidates, so the model can be swapped (OI-6). The tool conversations are made through the same function.
-- **Judge model.** The reinforcement-learning stage asks the judge through one function that takes a conversation and returns a score, so the judge can be swapped (OI-15).
+- **Judge model.** The reinforcement-learning stage asks the judge through one function that takes a prompt, two answers and a principle and returns the label of the comparison, so the judge can be swapped (OI-15).
 
 ## Constraints, assumptions and dependencies
 
@@ -566,8 +585,9 @@ None of these has been measured. Each names what changes if it turns out wrong.
 | A-7 | An open-weight generator exists that the team can run and whose licence allows training on its output. | The team chooses another way to build the behaviour set (OI-6). |
 | A-8 | The generator can write tool conversations in a loop with the registry, and a useful share of them is not rejected (FR-TUL-05). | The owner chooses again who writes them: a program for the calls and the generator for the requests, or a program for all of it. |
 | A-9 | A model at the G3 line can learn to call tools well enough to pass a tool test. | G4 fails on the tool test. The owner revisits its pass lines or its place in G4. |
-| A-10 | A judge model exists whose terms allow scoring Enos's answers for training. | The alignment part of the reinforcement-learning stage does not run, and alignment rests on the behaviour set (OI-15). |
+| A-10 | A judge model exists whose terms allow comparing Enos's answers for training. | The alignment part of the reinforcement-learning stage does not run, and alignment rests on the behaviour set (OI-15). |
 | A-11 | Thinking makes a model at the G3 line more often right on some kind of task. | G4 fails on the thinking test. The owner revisits its pass lines or its place in G4. |
+| A-12 | A preference model trained on a few thousand comparisons tells a better answer from a worse one well enough to train against. | The alignment part does not start (FR-RLS-19), and alignment rests on the behaviour set. |
 
 ### Dependencies
 
@@ -629,7 +649,7 @@ A gate is accepted when its evidence is in the repository and its result record 
 | Chat fine-tuning from the base model | FR-FTN-01 to 03, FR-FTN-15 to 23, FR-EVL-04 |
 | Tool use, taught in fine-tuning and tested in G4 | FR-TUL-01 to 09, FR-FTN-12 |
 | Adaptive thinking, decided by the model and tested in G4 | FR-THK-01 to 09, FR-FTN-12 |
-| Reinforcement-learning stage: tool tasks, then alignment against the constitution | FR-RLS-01 to 13 |
+| Reinforcement-learning stage: tool tasks, then alignment against a preference model | FR-RLS-01 to 19 |
 | Behaviour set: team seeds, a model expands, the team reviews | FR-FTN-04 to 07 |
 | Fixed held-out suite with harmless look-alikes | FR-FTN-08 to 11 |
 | If G4 fails, the chat model is held | FR-FTN-12, FR-FTN-13, FR-REP-04 |
@@ -655,14 +675,17 @@ Requirements that do not appear in this table have no roadmap source. They are e
 | R-11 | The hour estimates are scaled from 8×H100 records and not measured. | The total could pass 500 L4-hours. | G0 and G1 measure real throughput before the larger gates are committed to. |
 | R-12 | A model at the G3 line cannot call tools well enough to pass the tool test. | G4 fails although the behaviour test passes, and the release is held. | A compact tool list (FR-TUL-02), every training call run against the real tool (FR-TUL-05), look-alike tasks (FR-TUL-06), the rehearsal at small size (FR-FTN-21), and the tool-task part of the reinforcement-learning stage (FR-RLS-05). |
 | R-13 | The reinforcement-learning stage learns to earn its reward without doing the task, or moves far from the chat model. | A model that scores better and answers worse. | Rewards registered and computed by rule (FR-RLS-04, FR-RLS-05), no pay for form alone (FR-RLS-06), judging on held-out tasks with the fine-tuned model as the fallback (FR-RLS-10), the report of how far the model moved (FR-RLS-11). |
-| R-14 | The judge scores badly, or its terms forbid this use. | The alignment part cannot run, or trains Enos towards the judge's errors. | Terms checked first (FR-RLS-07), the team's own scores on a sample (FR-RLS-08), a behaviour test not graded by the judge alone (FR-RLS-09). |
+| R-14 | The judge compares badly, or its terms forbid this use. | The alignment part cannot run, or trains Enos towards the judge's errors. | Terms checked first (FR-RLS-07), the team's own labels on a sample (FR-RLS-08), a behaviour test not graded by the judge alone (FR-RLS-09). |
 | R-15 | A tool list, tool results and thinking use up the context length. | Conversations are left out of training, or answers are cut short. | A compact tool list with a set share of the context (FR-TUL-02), limits in the tool loop and on thinking (FR-TUL-07, FR-THK-04), a count of the conversations left out (FR-FTN-17), and the open choice of a longer context for the chat stage (OI-18). |
 | R-16 | The generator writes tool conversations with wrong calls or wrong answers. | The model is trained on mistakes. | Every call run against the registry and the reference-answer check (FR-TUL-05), the review sample (FR-FTN-06). |
 | R-17 | Thinking does not help a model at the G3 line, or the model thinks everywhere or nowhere. | G4 fails on the thinking test, and the release is held although the other tests pass. | Thinking text whose answers are checked (FR-THK-05), thinking only where a task takes steps (FR-THK-06), a cost on thinking in the reinforcement-learning stage (FR-THK-07), and the rehearsal at small size, which shows it early (FR-FTN-21). |
+| R-18 | The preference model is weak: it is trained on a few thousand comparisons, where the paper it follows had hundreds of thousands. | The policy learns to please the preference model and not to follow the constitution. | The test before use (FR-RLS-19), the team's check of the judge (FR-RLS-08), the penalty and the stop on distance (FR-RLS-16, FR-RLS-11), and the fallback (FR-RLS-10). |
+| R-19 | The team has hours for only a few helpfulness comparisons. | The preference model knows harmlessness better than helpfulness, and the policy learns to evade. | Their number is reported (FR-RLS-18); harmless look-alike prompts in the behaviour test (FR-FTN-09); G4's rule that the chat evaluation does not drop (FR-FTN-12). |
+| R-20 | A write to the store before every update meets the Hub's limit on commits, which is not published. | Steps wait on the store, or a segment stops. | A step's write is retried as a checkpoint's is (FR-RLY-02) **(proposed)**, and the store check counts what the Hub accepts (OI-2). The owner was told of this cost and did not change the choice. |
 
 ## Open issues
 
-The first seven come from the roadmap. The next four were found while writing this document. OI-12 to OI-19 were added on 12 December 2026 with tool use, the reinforcement-learning stage and thinking.
+The first seven come from the roadmap. The next four were found while writing this document. OI-12 to OI-20 were added on 12 December 2026 with tool use, the reinforcement-learning stage and thinking.
 
 | ID | Issue | Blocks | From |
 | --- | --- | --- | --- |
@@ -678,13 +701,14 @@ The first seven come from the roadmap. The next four were found while writing th
 | OI-10 | Python and PyTorch versions, and the config file format. **Resolved on 1 December 2026:** Python 3.12 only. PyTorch pinned to 2.10.0, the newest version confirmed in a Colab runtime image (2026.04); a notebook installs the pin only when the runtime's version differs. Configs are TOML files. Dependencies are locked with uv. **Amended on 5 December 2026,** after a Colab runtime was seen to be Python 3.13.16 with PyTorch 2.14.1: on Colab the install script has uv build a Python 3.12 environment from the lock file, in `.venv` inside the checkout, and the notebooks put it first on the session's PATH. `enos` refuses any other Python, with no override (NFR-17). The pinned PyTorch is therefore always installed into that environment, whatever the runtime's own version, and the rule above, to install the pin only when the runtime's version differs, no longer applies. Built and tested on a CPU; not yet tried on Colab. | Nothing | This document |
 | OI-11 | The proposed values to accept or change: two retained checkpoints, a stale limit of three checkpoint intervals, ten-minute CPU tests, safetensors, and the command names. | FR-RLY-04, FR-RLY-07, NFR-14, FR-REP-07 | This document |
 | OI-12 | Tool-test pass lines, and whether the measures on tools unseen in training carry pass lines. | FR-TUL-09, G4 | The decisions of 12 December 2026 |
-| OI-13 | The algorithm of the reinforcement-learning stage, and the measures and the margin by which its checkpoint is compared with the fine-tuned one. | FR-RLS-10 | The decisions of 12 December 2026 |
-| OI-14 | Whether the reinforcement-learning stage can drive the one trainer, and how a step of it resumes under the relay. | FR-RLS-01, FR-RLS-03 | Roadmap |
-| OI-15 | The alignment part: the constitution, the judge model and its terms of use, whether its scores are the reward or train a preference model of the team's own, the supervised stage of the method, and how a step that is done again after a lost session is scored, since a judge may not give the same score twice (FR-RLS-03, NFR-02). | FR-RLS-07 to 09 | Roadmap |
+| OI-13 | The update of the reinforcement-learning stage, and how its checkpoints are compared. **Resolved in part on 12 December 2026:** the update is a policy gradient with a penalty against the checkpoint the stage started from (FR-RLS-16). Still open: the form of the penalty, which the Constitutional AI paper takes from the reward with a weight of 0.001 and minimind adds to the loss with a weight of 0.1, two weights that cannot be compared; that weight; the learning rate, its schedule and the state the optimizer starts with; and the measures and the margins by which a part's checkpoint is compared with the candidate before it. They wait for the rehearsal. | FR-RLS-10, FR-RLS-16 | The decisions of 12 December 2026 |
+| OI-14 | Whether the reinforcement-learning stage can drive the one trainer, and how a step of it resumes under the relay. **Resolved on 12 December 2026:** it drives the one trainer (FR-RLS-01). A step is whole or not at all, its answers are written to the store before the update, and a step done again from stored answers stands in for the third of the hand-over checks (FR-RLS-03, FR-RLS-14). This is about the stage's own training. The training of the preference model is OI-20. | Nothing | Roadmap |
+| OI-15 | The alignment part. **Resolved in part on 12 December 2026:** the judge's comparisons train a preference model of the team's own, as in the Constitutional AI paper (FR-RLS-07, FR-RLS-17); the team labels the comparisons for helpfulness by hand (FR-RLS-18); the supervised stage is the behaviour set, with no rewritten answers. Still open: the constitution's text; the judge model, where it runs and its terms of use; how many comparisons there are, of each kind; and the pass lines of FR-RLS-08 and FR-RLS-19. | FR-RLS-07, FR-RLS-08, FR-RLS-17 to 19 | Roadmap |
 | OI-16 | The design of adaptive thinking. **Resolved on 12 December 2026:** the model decides when it is left alone and the caller can overrule it (FR-THK-02); the training text comes from programs, worked solutions and the generator, with the generator's kept only where the final answer checks (FR-THK-05); and the thinking test is part of G4 (FR-FTN-12). FR-THK specifies it. Its pass lines are OI-19. | Nothing | The decisions of 12 December 2026 |
-| OI-17 | The compute for the reinforcement-learning stage, for making the tool conversations, and for the rehearsal of the chat stage (FR-FTN-21). The roadmap's 265–500 L4-hours include none of them. | NFR-15, OI-4 | Roadmap |
+| OI-17 | The compute for the reinforcement-learning stage, for making the tool conversations, and for the rehearsal of the chat stage (FR-FTN-21). The roadmap's 265–500 L4-hours include none of them. The owner decided on 12 December 2026 that the stage's budget is set only after two measurements (FR-RLS-12). Every figure is still open. | NFR-15, OI-4, FR-RLS-12 | Roadmap |
 | OI-18 | The context length of the chat stage: 2,048 as in pretraining, or longer. A tool list, tool results and thinking all use it. | FR-TUL-02, FR-FTN-17 | Roadmap |
 | OI-19 | Thinking-test pass lines, and which of its measures carry one. | FR-THK-08, G4 | The decisions of 12 December 2026 |
+| OI-20 | How the preference model is trained. Its loss is on a pair of answers and not on tokens, and it needs a score read at the end of an answer, which the model does not have. Open: whether the one trainer trains it; which checkpoint it starts from; which checkpoint writes the pairs the judge compares; and how a pair fits a pass, since a pair is two sequences and an L4 held two at once only at a context of 1,024. | FR-RLS-17 | The decisions of 12 December 2026 |
 
 These are not open decisions, because the four ablations set them: the Enos corpus, vocabulary size, context length, batch size, which public tricks stay, and whether the n-gram table is used.
 
@@ -702,12 +726,14 @@ These are not open decisions, because the four ablations set them: the Enos corp
 - The 7–9 GB checkpoint size is the roadmap's estimate and not a measurement.
 - No dataset licence and no generator licence has been checked.
 - The diagrams show the design of 1 December 2026. Most of what they show is not built yet, and they show none of tool use, thinking and the reinforcement-learning stage.
-- Tool use, thinking, the reinforcement-learning stage and FR-FTN-15 to 23 were specified on 12 December 2026 from a comparison with minimind and nanochat. None of it is built, and the two later stages are not designed. What the two projects do was read in their repositories on that day; [the record](implementations/2026-12-12-chat-stage-plan.md) says which files were read and which were not.
+- Tool use, thinking, the reinforcement-learning stage and FR-FTN-15 to 23 were specified on 12 December 2026 from a comparison with minimind and nanochat. None of it is built. The reinforcement-learning stage is designed on paper only. What the two projects do was read in their repositories on that day; [the record](implementations/2026-12-12-chat-stage-plan.md) says which files were read and which were not.
 - The token counts behind FR-TUL-02 were measured once, on a CPU, with the GPT-2 vocabulary, on text written for the purpose: eight tools took 744 tokens as JSON schemas and 173 as one line each. Enos's own tokenizer is not built, and its counts will differ.
 - Whether a model at the G3 line can pass a tool test is not known (A-9). minimind's README reports 12 of 20 on its own tool tasks after fine-tuning and 17 of 20 after reinforcement learning, for a 64M model. The script that scored them was not read.
 - Whether thinking makes a model at the G3 line more often right is not known (A-11). The roadmap gives it as general experience that such a model scores close to zero on GSM8K, and minimind measures no effect of its think block.
 - The reinforcement-learning stage has no cost estimate. The roadmap's 265–500 L4-hours do not include it (OI-17).
 - The reserved tokens were accepted on 12 December 2026. No tokenizer has been trained with them, and the Enos tokenizer is not built.
+- The design of the reinforcement-learning stage was decided on 12 December 2026 from a brief whose figures are arithmetic on G0's measurements. Nothing of the stage exists or was run. How fast the model writes is not measured, and there is no inference engine to measure it with.
+- How well a preference model does when it is trained on a few thousand comparisons at this size is not known (A-12). The papers the alignment part follows trained theirs on hundreds of thousands, at up to 52B parameters, and report policies that over-optimised against them. Their appendices were not read.
 
 ### Sources
 
@@ -715,3 +741,4 @@ These are not open decisions, because the four ablations set them: the Enos corp
 - [nanochat](https://github.com/karpathy/nanochat), for its licence, its script layout and the reference chat pipeline.
 - [modded-nanogpt](https://github.com/KellerJordan/modded-nanogpt), for the baseline recipe and the G1 and G2 records, as cited in the roadmap.
 - [minimind](https://github.com/jingyaogong/minimind), for its tool use, reinforcement learning and thinking, as compared on 12 December 2026.
+- Bai et al., [Constitutional AI](https://arxiv.org/abs/2212.08073) and [the paper it builds on](https://arxiv.org/abs/2204.05862), for the alignment part of the reinforcement-learning stage.

@@ -21,7 +21,7 @@ Read these before changing anything:
 - Ask before you commit to a plan or an ordering. Put each decision to the
   project owner as a multiple-choice question with your recommendation first,
   and wait for the answer. If there is no answer, do not proceed on a default.
-- The SRS lists open issues (OI-1 to OI-19). Do not settle them yourself.
+- The SRS lists open issues (OI-1 to OI-20). Do not settle them yourself.
   Raise one when it starts to block you. Until then, build behind an interface
   so the answer can change later.
 - Values the SRS marks "(proposed)" are defaults. Make them configurable and
@@ -202,16 +202,23 @@ The job is to make them runnable and to say exactly how to run them.
 | The trial's results file | With the self-ending cell on, the file does not reach the browser. The owner fetches `probe/repeat/results.jsonl` from the store's page and hands it over, and the notebook is fixed in the next piece. Decided by the owner on 6 December 2026, from two options |
 | How a paid session of the trial ends | The owner is told the minute it is finished and how to end it, and the probe's own unit limit stops it early. The notebook's last cell also ends its own runtime (`runtime.unassign()`, found in a forum post only): tried on the free T4 first and relied on only if it worked there. Decided by the owner on 6 December 2026, from two options |
 | The A100 that came unasked | At the start of the rehearsal's session Colab connected an A100 when an L4 was asked for. The owner chose to run G0's reduced probe on it at once, with G0's limit raised from 8 to 10 units for that session, then to end it and go on to the rehearsal on an L4. Decided by the owner on 6 December 2026. It changes no other decision: the mixed-GPU relay stays dropped and the card for G3 is still chosen after G1 and G2 |
-| Reinforcement learning is in scope | Decided by the owner on 12 December 2026. It settles the difference between the roadmap, where the owner had taken it in on 2 December, and the SRS, which still excluded it. FR-FTN-14 is withdrawn and keeps its ID. The stage is specified as FR-RLS and is not designed. Every decision of that day is in `docs/implementations/2026-12-12-chat-stage-plan.md` |
+| Reinforcement learning is in scope | Decided by the owner on 12 December 2026. It settles the difference between the roadmap, where the owner had taken it in on 2 December, and the SRS, which still excluded it. FR-FTN-14 is withdrawn and keeps its ID. The stage is specified as FR-RLS; its design was decided the same day, in the rows "RL design" below. Every decision of that day is in `docs/implementations/2026-12-12-chat-stage-plan.md` |
 | The parts of the reinforcement-learning stage | Two, tool tasks first: there a rule checks the answer and no model gives the reward. Then alignment, where the judge of the constitutional method scores the answer. Decided by the owner on 12 December 2026, from three options (the others: tool tasks only; alignment only) |
 | The reinforcement-learning stage and G4 | G4 stays the one release gate. Its tests run on the fine-tuned chat checkpoint and on the checkpoint after the stage. The later one is released only if it passes G4 and beats the earlier one on registered measures; otherwise the fine-tuned model is released. The engineer's wording in FR-RLS-10 makes that comparison after each of the two parts, which waits for acceptance. Decided by the owner on 12 December 2026, from three options (the others: a new gate G5; G4 measured only after the stage) |
 | Tool use | Planned as minimind has it: tools declared in the conversation, calls and results between reserved tokens, a tool loop. Decided by the owner on 12 December 2026, after a comparison with minimind. Specified as FR-TUL. **Not built** |
 | Who writes the tool conversations | The open-weight generator model, as minimind did. Decided by the owner on 12 December 2026, from three options; the engineer had recommended a program. The engineer then proposed that the conversations are written in a loop with the registry, where each call is run and the tool's own result goes back to the generator before it writes on (FR-TUL-05), which waits for the owner's acceptance |
 | The tool test | Part of G4, beside the behaviour test and the chat evaluation. Decided by the owner on 12 December 2026, from two options; the engineer had recommended reporting it without holding the release. A-9 and R-12 in the SRS say what follows if a model at the G3 line cannot pass it |
 | Adaptive thinking | Enos gets it: decided by the owner on 12 December 2026. After the options were explained, the owner decided three things the same day. The model decides whether to think when it is left alone, and the caller can force thinking on or off (from three options). The training text comes from programs, worked solutions and the generator, with the generator's kept only where the final answer checks (from three options). The thinking test is part of G4 (from two options; the engineer had recommended releasing with thinking off if it did not help). Specified as FR-THK. A-11 and R-17 in the SRS say what follows if thinking does not help a model at the G3 line. **Not built** |
-| SRS and roadmap wording of 12 December 2026 | Drafted on the branch `chat-stage-plan`, committed there and not pushed: FR-DAT-03 and 11, FR-FTN-02, 03, 12 and 15 to 23, FR-TUL-01 to 09, FR-THK-01 to 09, FR-RLS-01 to 13, FR-REP-06, OI-12 to 19, and the roadmap's sections on the chat stage. Whatever the owner did not decide that day is a proposal and waits for acceptance |
+| SRS and roadmap wording of 12 December 2026 | Drafted on the branch `chat-stage-plan`, committed there and not pushed: FR-DAT-03 and 11, FR-FTN-02, 03, 12 and 15 to 23, FR-TUL-01 to 09, FR-THK-01 to 09, FR-RLS-01 to 19, FR-REP-06, OI-12 to 20, and the roadmap's sections on the chat stage. Whatever the owner did not decide that day is a proposal and waits for acceptance |
 | Reserved tokens (FR-DAT-03) | 31 tokens: a beginning-of-sequence token; a start and an end token each for the system, user and assistant turns, for a tool list, a tool call and a tool result, and for a block of thinking; and 16 spare tokens with no meaning yet. Accepted by the owner on 12 December 2026. The list, with the tokens' names, is in the SRS under the FR-DAT table. It fixes which tokens exist, not how a conversation uses them |
 | The order of acceptance | The reinforcement-learning stage is designed first. The rest of the wording drafted on 12 December 2026 (FR-DAT-11, FR-FTN-15 to 23, FR-TUL, FR-THK, FR-RLS and the amended rows) is accepted only after that design. Decided by the owner on 12 December 2026, when asked whether the acceptance of the tokens covered the rest; the engineer had recommended accepting the tokens only and reading the rest in the SRS |
+| RL design: the update | A policy gradient with the mean reward of a prompt's answers as baseline, plus a penalty against a frozen copy of the checkpoint the stage started from, inside the one trainer. The copy gives each sampled token one number in the phase without gradients and leaves the card before the gradient pass. Decided by the owner on 12 December 2026, from three options; the engineer had recommended the form without the penalty. Asked again against PPO on a value head, the paper's algorithm, the owner kept it. The Constitutional AI paper has such a penalty too, taken from the reward and not added to the loss; which form Enos takes is open (OI-13). Every decision on the stage's design is in `docs/implementations/2026-12-12-rl-stage-design-brief.md` |
+| RL design: what a tool task pays | Credit in steps, all of it for being right: the calls the task needs, their arguments, the final answer, which is worth most. The number of answers per prompt is chosen after the rehearsal has measured the success rates. Decided by the owner on 12 December 2026, from two options |
+| RL design: resume | A step is whole or not at all. The state and the fixed-batch loss are checked exactly at a hand-over, a step done again from stored answers stands in for the third check and is shown once on a GPU, and every step's answers and rewards are written to the store before the update. Decided by the owner on 12 December 2026, from two options; the engineer had recommended keeping them in the next checkpoint only. With a preference model this no longer saves judge calls and costs one commit a step; the owner was told and did not change it |
+| RL design: the alignment reward | A preference model of the team's own, trained on the judge's comparisons of pairs of Enos's answers, as in the Constitutional AI paper. Decided by the owner on 12 December 2026, from three options; the engineer had recommended the judge's score used directly. The owner asked whether this is the accurate choice for following the paper; it is, and the brief sets out where Enos still departs from the paper. How the preference model itself is trained is open (OI-20) |
+| RL design: labels for helpfulness | The team labels every helpfulness comparison by hand, as the paper had people do. Decided by the owner on 12 December 2026, from three options; the engineer had recommended the judge's labels with a sample by the team |
+| RL design: the supervised stage | The behaviour set as planned, with no rewritten answers. Decided by the owner on 12 December 2026, from two options (the other: the paper's criticism and rewriting of Enos's own answers) |
+| RL design: the budget | Set only after two measurements: how fast the flagship writes on an L4, as a cell of the probe once the inference engine exists, and the success rates at the rehearsal. Decided by the owner on 12 December 2026, from two options |
 
 ## Where the work stands
 
@@ -670,14 +677,33 @@ these stages need (FR-DAT-03). The owner accepted that list the same day:
 31 tokens, 16 of them spare. It is committed on the branch
 `chat-stage-plan` and not pushed.
 
-**Next in the chat stage's plan, by the owner's decision of 12 December
-2026: the design of the reinforcement-learning stage** (OI-13 to OI-15,
-OI-17), as a brief with options and their costs, each put to the owner. It
-is work on paper and displaces nothing on the path to G1: the trial's L4
-sessions, the acceptance test and G1's preparation stay where they were.
-The rest of that day's wording is accepted only after it, so every
-requirement of FR-TUL, FR-THK, FR-RLS and FR-FTN-15 to 23 is still a
-proposal.
+**The design of the reinforcement-learning stage was decided on
+12 December 2026**, from a brief of options and their costs:
+`docs/implementations/2026-12-12-rl-stage-design-brief.md`. The decisions
+are in the table above, and FR-RLS-01 to 19 state them. It was work on
+paper and displaced nothing on the path to G1: the trial's L4 sessions,
+the acceptance test and G1's preparation stay where they were. Still to
+ask the owner: the acceptance of that day's wording, now that the stage is
+designed. Until then every requirement of FR-TUL, FR-THK, FR-RLS and
+FR-FTN-15 to 23 is a proposal, except where it states a decision.
+
+Notes for whoever builds the chat stage, from that brief:
+
+- Two changes are owed before any of it, and chat fine-tuning needs them
+  as much as the reinforcement-learning stage does: a batch that carries a
+  weight for each token, and a run that starts from another run's
+  checkpoint. Today the loss is the mean cross-entropy over all tokens, and
+  a restore refuses another run's checkpoint.
+- No inference engine exists. The model has no generate method and no
+  key-value cache, and the speed of a forward pass alone was never
+  measured.
+- Muon scales each update to a fixed size, whatever the gradient's. A step
+  with no signal would still move the weights by momentum, so such a step
+  makes no update (FR-RLS-16), and the learning rate is what bounds how far
+  the model moves.
+- Changes under `src/` for the chat stage void the relay's acceptance
+  record, like any others. They can land freely before the real acceptance
+  test; after it the test is owed again before the next gate run.
 
 Still to ask the owner, when it starts to block:
 
