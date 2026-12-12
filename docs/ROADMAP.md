@@ -4,6 +4,8 @@
 
 Revised on 5 December 2026 after the owner's decisions of that day: compute is bought on one account, and the estimate is now 265–500 L4-hours. See [the decision record](implementations/2026-12-05-paid-compute-decisions.md), which also lists the places below that still describe the earlier plan. The text of 1 December is in the repository's history.
 
+Revised on 12 December 2026 after the owner's decisions of that day, which followed a comparison with [minimind](https://github.com/jingyaogong/minimind): tool use is planned as minimind has it, with its test in G4; the reinforcement-learning stage has two parts, tool tasks first and then alignment; and adaptive thinking is added, with the model deciding when to think and its test in G4. See [the record](implementations/2026-12-12-chat-stage-plan.md). The owner accepted the tokenizer's reserved tokens the same day. The rest of the wording drafted that day waits until the reinforcement-learning stage is designed, which is the next piece of work.
+
 Cassandra Enos is a dense language model to be trained on Google Colab compute bought on one account, its cost shared by a team of four students. The goal is to beat OpenAI's original 1.5B-parameter GPT-2 on the CORE benchmark and release the result as a small chat model. Nothing in this plan has been run yet.
 
 ## At a glance
@@ -14,8 +16,8 @@ Cassandra Enos is a dense language model to be trained on Google Colab compute b
 | Hardware | Paid Google Colab compute on one account, on an L4 or an A100. Which card carries G3 comes from the shape probe |
 | Architecture | A dense transformer on the public speedrun backbone |
 | Training method | Relay: one run resumed across sessions from checkpoints in a shared store |
-| End state | A small chat model with a light alignment pass |
-| Estimated compute | 265–500 L4-hours, or 450–970 Colab compute units. Both are estimates |
+| End state | A small chat model that can call tools and think before it answers, aligned by a behaviour set and a reinforcement-learning stage |
+| Estimated compute | 265–500 L4-hours, or 450–970 Colab compute units. Both are estimates, and neither includes the reinforcement-learning stage |
 | Home | A repository dedicated to Cassandra Enos |
 | Status | The software is under construction. Nothing has been run or timed on a GPU |
 | Name | Enos is the ancient Greek word for [year](https://atlas.perseus.tufts.edu/dictionaries/entry/urn:cite2:scaife-viewer:dictionary-entries.atlas_v1:lsj-35980). A later generation would be written Cassandra Enos 2 |
@@ -44,7 +46,7 @@ Cassandra Enos passes five gates, and the first four use public definitions so a
 | G1 GPT-2 Small line (124M) | Validation loss ≤ 3.28 on FineWeb ([modded-nanogpt](https://github.com/KellerJordan/modded-nanogpt)) | 0.67 min | 3–6 h |
 | G2 GPT-2 Medium line (350M) | Validation loss ≤ 2.92 on FineWeb ([modded-nanogpt](https://github.com/KellerJordan/modded-nanogpt)) | 17.4 min | 30–50 h |
 | G3 GPT-2 XL line (1.5B) | CORE > 0.2565 ([nanochat](https://github.com/karpathy/nanochat) time-to-GPT-2) | 1.65 h | 180–350 h |
-| G4 Chat release | Passes a behaviour test registered beforehand, with no drop in chat evaluation | none | 10–25 h |
+| G4 Chat release | Passes a behaviour test, a tool test and a thinking test registered beforehand, with no drop in chat evaluation | none | 10–25 h, without the reinforcement-learning stage |
 
 The L4 column is an estimate, not a measurement. It scales each record by nominal bf16 throughput and adds a 1.5–2× margin, because the records use FP8 and Flash Attention 3, which an L4 cannot run. The G3 figure is the exception: the owner re-estimated it on 5 December 2026 by flop arithmetic, from 130–260 h.
 
@@ -52,7 +54,7 @@ Only the model that passes G3 and G4 is named and released. The G1 and G2 runs a
 
 ## Roadmap
 
-The work runs in eight steps and comes to roughly 265–500 L4-hours. Every hour figure is an estimate.
+The work runs in eight steps and comes to roughly 265–500 L4-hours. Every hour figure is an estimate. The reinforcement-learning stage in step 7 has no estimate and is not in that total.
 
 1. G0. The paying account buys the first pack and checks that the L4 and the A100 can be selected. Then the shape probe: a first contact with the dense baseline, and a grid of model shapes on random tokens. About 1 h on the L4 and 20 min on the A100.
 2. Port the dense baseline and the evaluation scripts, then pass the relay acceptance test. About 5–10 h.
@@ -60,7 +62,7 @@ The work runs in eight steps and comes to roughly 265–500 L4-hours. Every hour
 4. Ablations in dependency order: data and tokenizer, context length and batch size, public tricks, hashed n-gram table. 35–53 h.
 5. G2. 30–50 h.
 6. Check that the flagship size fits an L4, then pretrain Enos by relay and measure G3. 180–350 h.
-7. Chat fine-tuning with the behaviour set, then chat evaluation and the behaviour test. 10–25 h.
+7. Chat fine-tuning with the behaviour set and the tool conversations, then the reinforcement-learning stage: tool tasks first, then alignment. Chat evaluation, the behaviour test, the tool test and the thinking test. 10–25 h for fine-tuning and evaluation.
 8. G4. Release Cassandra Enos with a report of what was and was not tested.
 
 ## Compute
@@ -107,7 +109,7 @@ Weights, gradients and momentum take about 12 bytes per parameter, so a model ne
 
 | Order | Ablation | What it settles | Estimate |
 | --- | --- | --- | --- |
-| 1 | Data and tokenizer | ClimbMix against FineWeb, and vocabulary size, with the conversation and tool tokens reserved | 8–12 h |
+| 1 | Data and tokenizer | ClimbMix against FineWeb, and vocabulary size, with the reserved tokens in place | 8–12 h |
 | 2 | Context length and batch size | 1,024 against 2,048 tokens of context under 22.5 GB of memory | about 6 h |
 | 3 | Public tricks on an L4 | Which record techniques still pay without FP8, Flash Attention 3 and custom kernels | 15–25 h |
 | 4 | Hashed n-gram table | Whether spare L4 memory can stand in for compute. The current [modded-nanogpt](https://github.com/KellerJordan/modded-nanogpt) record uses an 84.6M-row table, and this continues Cassandra's n-gram prior work | 6–10 h |
@@ -138,7 +140,7 @@ Data and tokenizer:
 
 - G1 and G2 use FineWeb and the GPT-2 tokenizer, because the 3.28 and 2.92 lines are defined on them. Validation loss per token is not comparable across tokenizers.
 - Enos's corpus and vocabulary size are settled by the first ablation. nanochat's current recipe uses ClimbMix and a 32,768-token vocabulary. CORE does not depend on the tokenizer, so the tokenizer is ours to choose.
-- The tokenizer reserves the conversation and tool tokens before pretraining, because the vocabulary is fixed from then on.
+- The tokenizer reserves 31 tokens before pretraining, because the vocabulary is fixed from then on: 15 for the turns of a conversation, a tool list, a tool call, a tool result and a block of thinking, and 16 spare ones. The owner accepted the list on 12 December 2026; it is in the SRS under FR-DAT-03.
 - English only, matching the comparators.
 
 Evaluation rules:
@@ -151,12 +153,13 @@ Evaluation rules:
 
 ## After pretraining
 
-Cassandra Enos is released as a chat model with a light alignment pass. G3 is measured on the base model first, and the stages below come after it.
+Cassandra Enos is released as a chat model that can call tools. G3 is measured on the base model first, and the stages below come after it.
 
 1. Pretraining gives a base model that only continues text. G3 is measured here.
-2. Chat fine-tuning turns it into an assistant. [nanochat](https://github.com/karpathy/nanochat) does this in one supervised stage that teaches the conversation tokens, tool use and multiple choice.
-3. The alignment pass is a small behaviour set inside the fine-tuning data, plus a behaviour test before release.
-4. Chat evaluation, then release with a report of what was and was not tested.
+2. Chat fine-tuning turns it into an assistant and teaches it to call tools. [nanochat](https://github.com/karpathy/nanochat) does this in one supervised stage that teaches the conversation tokens, tool use and multiple choice.
+3. A small behaviour set rides in the fine-tuning data.
+4. A reinforcement-learning stage follows, in two parts: tool tasks, where a rule checks the answer, and then alignment, where an outside judge scores the answer against the team's constitution.
+5. Chat evaluation, a behaviour test, a tool test and a thinking test, then release with a report of what was and was not tested. A model from the reinforcement-learning stage is released only if it passes G4 and beats the one before it. Otherwise the last model that passed is released.
 
 **The behaviour set.**
 
@@ -167,10 +170,32 @@ Cassandra Enos is released as a chat model with a light alignment pass. G3 is me
 | What the test checks | A held-out prompt suite with pass lines registered beforehand: identity, limits, refusals, and harmless look-alikes to catch over-refusal. The chat evaluation score must not drop |
 | If it fails | The chat model is held, fixed and retested. The base model and its G3 result can be published in the meantime |
 
+**Tool use.** Decided by the owner on 12 December 2026, after a comparison with [minimind](https://github.com/jingyaogong/minimind), a 64M model that calls tools declared in the conversation.
+
+| Question | Plan |
+| --- | --- |
+| What it covers | A conversation declares its tools. The assistant asks for one by name with arguments, gets the result back, and answers. Several calls in turn are allowed, within a limit |
+| Who writes the training conversations | An open-weight model, as minimind did, in a loop with the real tools: each call it writes is run, and the tool's own result is given back to it before it writes on. A conversation with a bad call is rejected |
+| What the test checks | Held-out tool tasks graded by rules, with pass lines registered beforehand: calls well formed, the right tool with the right arguments, the final answer right, and no call where none is needed. It is part of G4 |
+| What it costs in context | Measured with the GPT-2 vocabulary: eight tools declared as JSON schemas take 744 tokens, 36% of a 2,048-token context, and 173 tokens as one line each. The plan is the compact form |
+
+**The reinforcement-learning stage.** Two parts, tool tasks first: decided by the owner on 12 December 2026. The alignment part is the stage of the constitutional method chosen on 2 December 2026. G4 stays the one release gate, and the fine-tuned model is the fallback. The algorithm, the judge and the cost are not designed. Designing the stage is the next piece of work, by the owner's decision of the same day.
+
+**Thinking.** Decided by the owner on 12 December 2026: Enos may write a block of thinking before its answer. minimind has such a block, switched on or off by the caller.
+
+| Question | Plan |
+| --- | --- |
+| Who decides | The model, when it is left alone: its first token either opens a block of thinking or starts the answer. The caller can force thinking on or off |
+| Where the training text comes from | Programs that know a task's steps, datasets with worked solutions, and the open-weight model, whose conversations are kept only where the final answer matches a reference |
+| What the test checks | Held-out tasks graded by rules, with pass lines registered beforehand: whether answers are more often right with thinking on than off, whether the model thinks more on tasks of several steps than on tasks of one, and whether the answer rests on the thinking. It is part of G4 |
+| What it needs before pretraining | Its tokens, reserved in the tokenizer, because the vocabulary is fixed from then on |
+
 What to expect:
 
 - Fine-tuning and chat evaluation are budgeted at an estimated 10–25 L4-hours. Pretraining takes most of the compute.
 - The assistant will be modest. nanochat's own README compares chatting with its GPT-2-grade model to chatting with a small child.
+- Tool use at this size is expected to be narrow. minimind's README says its own generalisation is still limited, which is why the tool test also measures tools the model never saw in training.
+- Thinking may turn out to be form only at this size. minimind measures no effect of its think block, and a model at the G3 line is expected to score close to zero on GSM8K. The thinking test is part of G4, so a block that does not help holds the chat release.
 - Alignment at this size is behaviour shaping through data and testing. A small refusal set tends to cause over-refusal, which is why the suite tests both directions.
 
 Proposed and not yet decided: the rest of the fine-tuning data follows nanochat's mix (SmolTalk plus its task sets).
@@ -188,17 +213,19 @@ Four things are deliberately left out of this model. Reinforcement learning was 
 
 ## Open questions
 
-Eight questions are open and one is settled. None blocks G0.
+Ten questions are open and one is settled. None blocks G0.
 
 - [ ] The paying account's real compute units and burn rate per GPU type, read after the first purchase
 - [x] Checkpoint store: a private Hugging Face repository, decided on 1 December 2026. Not yet built or tried
 - [ ] An owner for each workstream
 - [ ] The split of hours between ablations and gate runs
 - [ ] Pass lines for the behaviour test
-- [ ] Which open-weight model expands the seed conversations, after a licence check
+- [ ] Which open-weight model expands the seed conversations and writes the tool conversations, after a licence check
 - [ ] The rest of the fine-tuning data mix
 - [ ] Whether chat fine-tuning runs at a longer context than pretraining, 4,096 or 8,192 tokens as candidates, so the chat model is useful for chosen tasks. Raised by the owner on 2 December 2026. It waits on the choice of use cases, on long training examples, and on a memory measurement on an L4. The gates G1 to G3 keep their own context lengths
-- [ ] The design of the alignment pass as the full constitutional method: a written constitution, a supervised stage and a reinforcement learning stage against a preference model. The owner chose the method on 2 December 2026, with an outside model as judge of answers that Enos writes; the judge writes no training text. Not designed. Open: the supervised stage without rewritten answers, the judge model and its terms of use, the cost, and whether the reinforcement learning stage can drive the one trainer. The sections "After pretraining" and the 10–25 hour estimate for G4 still describe the earlier, lighter plan
+- [ ] The design of the alignment pass as the full constitutional method: a written constitution, a supervised stage and a reinforcement learning stage against a preference model. The owner chose the method on 2 December 2026, with an outside model as judge of answers that Enos writes; the judge writes no training text. Not designed. Open: the supervised stage without rewritten answers, the judge model and its terms of use, the cost, and whether the reinforcement learning stage can drive the one trainer. Since 12 December 2026 the stage has a tool-task part before the alignment part, G4 stays the one release gate, and the SRS specifies the stage as FR-RLS. The 10–25 hour estimate for G4 still covers fine-tuning and evaluation only
+- [ ] Pass lines for the tool test, and whether its measures on tools unseen in training carry any
+- [ ] Pass lines for the thinking test, and which of its measures carry one. The owner decided the design on 12 December 2026: the model decides, the caller can overrule it, and the test is part of G4
 
 ## Not verified, and sources
 
@@ -211,6 +238,9 @@ Nothing in this plan has been run; it rests on published figures and arithmetic.
 - The 180–350 L4-hours for G3 and the 450–970 units are the owner's estimates of 5 December 2026. The derivation of the first is not yet in the repository. Whether a unit balance makes the L4 and the A100 selectable is not known until the first pack is bought.
 - That the 3.28 and 2.92 lines use the GPT-2 tokenizer is from memory and should be confirmed in the modded-nanogpt code.
 - The MoE results quoted under Out of scope come from other backbones, optimizers and hardware.
+- What minimind does was read in its repository on 12 December 2026: its training scripts, its data loader, its chat template and its tool script. Its figures are its README's, and the record says which files were not read.
+- The token counts for tool lists were measured once, on a CPU, with the GPT-2 vocabulary, on text written for the purpose. Enos's own tokenizer is not built.
+- Whether a model at the G3 line can pass a tool test, or is more often right for thinking, is not known. The reinforcement-learning stage has no design and no cost estimate.
 - No prior-work survey has been done for the four ablations.
 - That small refusal sets tend to cause over-refusal is general experience, not a cited result, and no model's licence terms were read for the seed expansion.
 - Cassandra's own figures come from its public repositories and model card as read on 1 December 2026.
@@ -224,3 +254,4 @@ Sources:
 - [Colab GPUs: Features and Pricing](https://mccormickml.com/2024/04/23/colab-gpus-features-and-pricing/): compute-unit rates, GPU memory, nominal throughput, relative speed
 - [Qwen2.5-0.5B model card](https://huggingface.co/Qwen/Qwen2.5-0.5B) and the [Qwen2.5 blog](https://qwenlm.github.io/blog/qwen2.5-llm): the comparison under Why train from scratch
 - [OLMoE](https://arxiv.org/abs/2409.02060) and [Slicing and Dicing](https://arxiv.org/abs/2605.11689): the MoE evidence under Out of scope
+- [minimind](https://github.com/jingyaogong/minimind): tool use, reinforcement learning and thinking in a 64M model, compared on 12 December 2026

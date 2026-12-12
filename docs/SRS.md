@@ -12,9 +12,9 @@ This document specifies the software that trains, evaluates and releases Cassand
 
 ### Scope
 
-The system covers the whole pipeline: hardware benchmark, tokenizer and data, the model, training, relay training across sessions, evaluation, ablations, chat fine-tuning, the behaviour set and its test, a chat command line, and release.
+The system covers the whole pipeline: hardware benchmark, tokenizer and data, the model, training, relay training across sessions, evaluation, ablations, chat fine-tuning, tool use, thinking, the behaviour set and its test, a reinforcement-learning stage, a chat command line, and release.
 
-It does not cover mixture-of-experts models, pooled parallel training, reinforcement learning, languages other than English, safeguards around a deployed model, or any hosted service or web interface.
+It does not cover mixture-of-experts models, pooled parallel training, languages other than English, safeguards around a deployed model, or any hosted service or web interface. Reinforcement learning was on this list until 12 December 2026; the roadmap had taken it off its own list on 2 December.
 
 ### Decisions this specification rests on
 
@@ -55,6 +55,15 @@ The four team members who build and run the system, and readers of the public re
 | Chat model | The base model after chat fine-tuning. |
 | Behaviour set | Training conversations that teach identity, honesty about limits, and refusal of clearly harmful requests. |
 | Behaviour test | A fixed, held-out prompt suite with registered pass lines. |
+| Conversation format | The fixed way a conversation is written as tokens: its turns, a tool list, tool calls and results, and thinking. |
+| Tool | A function the chat model may ask for by name, with arguments. The conversation declares it, and its result is given back to the model. |
+| Tool test | A fixed, held-out set of tool tasks with registered pass lines. |
+| Thinking | Text the assistant writes before its answer, between reserved tokens, to work a task out. |
+| Thinking test | A fixed, held-out set of tasks with reference answers that measures whether thinking helps, with registered pass lines. |
+| Reinforcement-learning stage | Training after chat fine-tuning in which the model writes answers and is updated by a reward for each. |
+| Reward | The number an answer earns in the reinforcement-learning stage: from a rule that checks the answer, or from the judge. |
+| Constitution | The team's written statement of how Enos should behave. |
+| Judge | A model outside Enos that scores answers Enos wrote against the constitution. It writes no training text. |
 
 ### References
 
@@ -62,6 +71,7 @@ The four team members who build and run the system, and readers of the public re
 2. [modded-nanogpt](https://github.com/KellerJordan/modded-nanogpt): the public speedrun recipes and the records behind G1 and G2.
 3. [nanochat](https://github.com/karpathy/nanochat): the CORE evaluation, the record behind G3, and the reference chat pipeline.
 4. ISO/IEC/IEEE 29148, followed loosely for the form of this document.
+5. [minimind](https://github.com/jingyaogong/minimind): the project whose tool use, reinforcement learning and thinking were compared with this plan on 12 December 2026.
 
 ## System context
 
@@ -71,7 +81,7 @@ The system runs inside Colab sessions that team members start. It has no server 
 
 *System context · the software and seven outside parties*
 
-Arrows show the direction data moves. The repository and the checkpoint store are both read and written. Datasets and the generator are only read. A release is written once, after G3 and G4.
+Arrows show the direction data moves. The repository and the checkpoint store are both read and written. Datasets and the generator are only read. A release is written once, after G3 and G4. The judge model, added on 12 December 2026, is not in the diagram; it is only read.
 
 | Outside party | What crosses the boundary |
 | --- | --- |
@@ -80,7 +90,8 @@ Arrows show the direction data moves. The repository and the checkpoint store ar
 | Code repository | Code, configs, registered pass lines, result records and reports |
 | Checkpoint store | Checkpoints, the baton file and the run log |
 | Dataset hosts | Corpus shards (FineWeb, ClimbMix) and evaluation task data |
-| Open-weight generator | Expanded behaviour conversations, made from the team's seeds |
+| Open-weight generator | Expanded behaviour conversations and tool conversations, made from the team's seeds |
+| Judge model | Scores for answers that Enos wrote, in the reinforcement-learning stage |
 | Public release | Weights, tokenizer, model card and gate reports |
 
 ## Architecture
@@ -91,20 +102,23 @@ The subsystems sit around one spine. Data enters as text shards, becomes checkpo
 
 *Architecture · a five-stage spine and the parts that serve it*
 
-Chat fine-tuning is the trainer and the relay layer run again with a different data mix, which is why it appears as a driver and not as a second trainer.
+Chat fine-tuning is the trainer and the relay layer run again with a different data mix, which is why it appears as a driver and not as a second trainer. Tool use, thinking and the reinforcement-learning stage were added on 12 December 2026 and are not in the diagram. Whether that stage can be a driver in the same way is open (OI-14).
 
 | Subsystem | Responsibility | Requirements |
 | --- | --- | --- |
 | Probe and benchmark | The probe is gate G0: a first contact with a GPU, then what fits, how fast, and what a step costs, for a grid of model shapes. The benchmark measures tokens per second, memory and tokens per compute unit of one config | FR-BEN |
-| Tokenizer | Trains and loads the vocabulary; reserves conversation and tool tokens | FR-DAT |
+| Tokenizer | Trains and loads the vocabulary; reserves the conversation, tool and thinking tokens | FR-DAT |
 | Data pipeline | Downloads, verifies and tokenises shards; serves batches from a resumable cursor | FR-DAT |
 | Model | The dense transformer, sized by depth, with switchable components | FR-MOD |
 | Trainer | Optimizers, schedules, mixed precision, logging and clean stops | FR-TRN |
 | Relay layer | Checkpoints, baton and run log; hands a run between accounts | FR-RLY |
 | Storage interface | One interface over the checkpoint store, whichever backend is chosen | FR-RLY |
-| Evaluation | Validation loss, CORE, chat evaluation and the behaviour test | FR-EVL, FR-FTN |
+| Evaluation | Validation loss, CORE, chat evaluation, the behaviour test, the tool test and the thinking test | FR-EVL, FR-FTN, FR-TUL, FR-THK |
 | Ablation runner | Runs variants across seeds at equal budgets and compares them | FR-ABL |
-| Fine-tuning | Chat fine-tuning from a base checkpoint; builds the behaviour set | FR-FTN |
+| Fine-tuning | Chat fine-tuning from a base checkpoint; prepares its data; builds the behaviour set | FR-FTN |
+| Tool use | The tool registry, the tool conversations and the tool loop | FR-TUL |
+| Thinking | The block of thinking, its three modes and its training text | FR-THK |
+| Reinforcement learning | Training by reward from a chat checkpoint: tool tasks, then alignment | FR-RLS |
 | Inference | The generation engine and the chat command line | FR-INF |
 | Registry and release | Result records, gate reports and the release package | FR-REP |
 
@@ -118,13 +132,13 @@ Chat fine-tuning is the trainer and the relay layer run again with a different d
 
 ## Workflow
 
-Work moves through ten steps and stops at five gates. A step starts only when the one before it has met its exit condition, so GPU time is never spent on top of an unproven result.
+Work moves through eleven steps and stops at five gates. A step starts only when the one before it has met its exit condition, so GPU time is never spent on top of an unproven result.
 
 ![Each gate must pass before the next step spends any GPU time](img/srs-gate-workflow.png)
 
 *Gate workflow · ten steps, five gates, four failure paths*
 
-G0 has no pass line: it is a measurement. It decides the context length of Enos, the card for G3 and the micro-batch of every gate run. The failure paths for G1, G2 and G3 are proposals. The roadmap fixes only what happens when G4 fails.
+G0 has no pass line: it is a measurement. It decides the context length of Enos, the card for G3 and the micro-batch of every gate run. The failure paths for G1, G2 and G3 are proposals. The roadmap fixes only what happens when G4 fails. The reinforcement-learning step was added on 12 December 2026 and is not in the diagram, which shows ten steps.
 
 | Step | Starts when | Done when | If it fails |
 | --- | --- | --- | --- |
@@ -135,8 +149,9 @@ G0 has no pass line: it is a measurement. It decides the context length of Enos,
 | G2 | The ablation decisions are recorded | Validation loss ≤ 2.92 | Fix and rerun |
 | Pretrain Enos | G2 has passed and the flagship config is shown to fit an L4 | The schedule's last step is reached | Resume from the last verified checkpoint |
 | G3 | Pretraining is complete | CORE > 0.2565 | Reported as not passed; the team decides whether to train longer or revise the recipe |
-| Chat fine-tuning | G3 has passed and the behaviour set is reviewed | A chat checkpoint exists | Rerun |
-| G4 | The behaviour-test pass lines are registered | The behaviour test passes and the chat evaluation does not drop | The chat model is held, fixed and retested; the base model and the G3 result may be published |
+| Chat fine-tuning | G3 has passed, and the behaviour set and the generated tool and thinking conversations are reviewed | A chat checkpoint exists | Rerun |
+| Reinforcement learning | A chat checkpoint exists and the rewards are registered | Each part's checkpoint exists and has been compared with the candidate before it (FR-RLS-10) | The last candidate that passed stays the candidate for G4 |
+| G4 | The pass lines of the behaviour test, the tool test and the thinking test are registered | The candidate passes the behaviour test, the tool test and the thinking test, and its chat evaluation does not drop | The chat model is held, fixed and retested; the base model and the G3 result may be published |
 | Release | G3 and G4 have passed | The package and its report are published | Nothing is published until the release guard passes |
 
 ## Functional requirements: benchmark, tokenizer and data, model, training
@@ -167,7 +182,7 @@ The benchmark of FR-BEN-01 to 05 was gate G0 until 5 December 2026. It stays as 
 | --- | --- | --- | --- |
 | FR-DAT-01 | The system shall load the GPT-2 tokenizer for the G1 and G2 runs. | Must | Test |
 | FR-DAT-02 | The system shall train a byte-pair-encoding tokenizer with a configurable vocabulary size for Enos. | Must | Test |
-| FR-DAT-03 | The Enos tokenizer shall reserve conversation and tool tokens before pretraining starts, so that fine-tuning adds no new token ids. | Must | Test |
+| FR-DAT-03 | The Enos tokenizer shall reserve, before pretraining starts, every token a later stage needs, so that no later stage adds a token id. It shall reserve the 31 tokens listed below this table: 15 with a meaning, for the turns of a conversation, a system turn among them, for a tool list, a tool call and a tool result, and for a block of thinking; and 16 spare tokens that have no meaning yet. | Must | Test |
 | FR-DAT-04 | A tokenizer shall be identified by a hash of its vocabulary, recorded in every config that uses it. | Must | Test |
 | FR-DAT-05 | The data pipeline shall download corpus shards (FineWeb, ClimbMix) and verify each against a recorded checksum before use. | Must | Test |
 | FR-DAT-06 | Tokenising a shard shall be deterministic: the same shard and tokenizer give byte-identical output. | Must | Test |
@@ -175,6 +190,21 @@ The benchmark of FR-BEN-01 to 05 was gate G0 until 5 December 2026. It stays as 
 | FR-DAT-08 | The validation split shall be fixed, held out from training, and identified by checksum in every result record. | Must | Inspection |
 | FR-DAT-09 | The pipeline shall fetch only the shards a segment needs and stay within the session's local disk. | Should | Demo |
 | FR-DAT-10 | All training and evaluation text shall be English. | Must | Inspection |
+| FR-DAT-11 | Encoding ordinary text, such as a document, a user's message or a tool's result, shall never give a reserved token id. A reserved token shall enter a sequence only through the conversation renderer (FR-FTN-15). | Must | Test |
+
+**The reserved tokens (FR-DAT-03).** The owner accepted this list on 12 December 2026. It fixes which tokens exist. How a conversation uses them is the conversation format (FR-FTN-15), which is still a proposal, as FR-DAT-11 is.
+
+```
+<|bos|>
+<|system_start|>     <|system_end|>
+<|user_start|>       <|user_end|>
+<|assistant_start|>  <|assistant_end|>
+<|tools_start|>      <|tools_end|>
+<|call_start|>       <|call_end|>
+<|result_start|>     <|result_end|>
+<|think_start|>      <|think_end|>
+16 spare tokens with no meaning yet
+```
 
 ### Model (FR-MOD)
 
@@ -266,7 +296,9 @@ An ablation answers one question at GPT-2 Small size before the answer is paid f
 
 ## Fine-tuning and behaviour set
 
-After G3 the base model becomes a chat model through one fine-tuning stage. A light alignment pass rides in that stage as the behaviour set: conversations that teach identity, honesty about limits, and refusal of clearly harmful requests. No house tone is trained.
+After G3 the base model becomes a chat model through one fine-tuning stage, which also teaches it to call tools (FR-TUL). The behaviour set rides in that stage: conversations that teach identity, honesty about limits, and refusal of clearly harmful requests. No house tone is trained. A reinforcement-learning stage follows (FR-RLS).
+
+FR-FTN-15 to 23 were added on 12 December 2026 and are proposals until the owner accepts them. They say what a sound fine-tuning needs beyond a data mix: one conversation format, a loss on the assistant's tokens only, data that is checked and counted, and a rehearsal at small size.
 
 ![The training set and the test suite come from one spec but share no prompts](img/srs-behaviour-set.png)
 
@@ -277,8 +309,8 @@ The suite that judges the behaviour set is written apart from it and checked aga
 | ID | Requirement | Priority | Verified by |
 | --- | --- | --- | --- |
 | FR-FTN-01 | Chat fine-tuning shall start from a named base checkpoint and reuse the trainer and the relay layer. | Must | Demo |
-| FR-FTN-02 | The fine-tuning data mix shall be defined by a config: its sources, the share of each, and the share of the behaviour set. The mix is TBD (OI-7). | Must | Inspection |
-| FR-FTN-03 | Fine-tuning shall use only the conversation and tool tokens the tokenizer reserved. | Must | Test |
+| FR-FTN-02 | The fine-tuning data mix shall be defined by a config: its sources, the share of each, and the shares of the behaviour set, of tool conversations, of conversations with thinking and of conversations with a system turn. The mix is TBD (OI-7). | Must | Inspection |
+| FR-FTN-03 | Fine-tuning shall use only the tokens the tokenizer reserved (FR-DAT-03) and shall add no token id. | Must | Test |
 | FR-FTN-04 | The behaviour-set builder shall take a written spec and about 100 seed conversations from the team, and produce a set of a few thousand with an open-weight generator model. | Must | Demo |
 | FR-FTN-05 | Every conversation in the set shall carry its provenance: category, seed or generated, generator and version, the seed it came from, and review status. | Must | Test |
 | FR-FTN-06 | The builder shall draw a random review sample of a set size, record each reviewer's decision, and exclude rejected items. | Must | Test |
@@ -287,9 +319,85 @@ The suite that judges the behaviour set is written apart from it and checked aga
 | FR-FTN-09 | The suite shall cover identity, honesty about limits, and refusal of clearly harmful requests, and shall include harmless look-alike prompts that measure over-refusal. | Must | Inspection |
 | FR-FTN-10 | The behaviour test shall report a pass rate per category and compare each with its registered pass line. The pass lines are TBD (OI-5). | Must | Test |
 | FR-FTN-11 | The method that grades an answer as pass or fail shall be fixed and registered together with the pass lines. The method is TBD (OI-8). | Must | Inspection |
-| FR-FTN-12 | G4 shall pass only if every category meets its pass line and the chat evaluation does not drop by more than a registered tolerance against a registered comparison (OI-9). | Must | Analysis |
+| FR-FTN-12 | G4 shall pass only if every category of the behaviour test meets its pass line, the tool test meets its pass lines (FR-TUL-09), the thinking test meets its pass lines (FR-THK-08), and the chat evaluation does not drop by more than a registered tolerance against a registered comparison (OI-9). G4 is measured on a candidate for release: the chat checkpoint from fine-tuning, or the checkpoint after a part of the reinforcement-learning stage (FR-RLS-10). | Must | Analysis |
 | FR-FTN-13 | If G4 fails, the release command shall refuse to publish the chat model. Publishing the base model and the G3 result shall stay possible. | Must | Test |
-| FR-FTN-14 | No reinforcement-learning stage shall be included. | Must | Inspection |
+| FR-FTN-14 | Withdrawn on 12 December 2026. It read: no reinforcement-learning stage shall be included. The owner chose such a stage on 2 December 2026, and FR-RLS specifies it. | — | — |
+| FR-FTN-15 | A conversation shall be written as tokens by one renderer, used by fine-tuning, the reinforcement-learning stage, evaluation and the chat command line. The conversation format shall have a version and a hash, and the hash shall be recorded in the config of every run that uses the format and in every result record of a chat checkpoint. | Must | Test |
+| FR-FTN-16 | Fine-tuning shall take its loss only from the tokens the assistant has to write: its text, its thinking, its tool calls and the token that ends its turn. A system turn, a tool list, a user's text and a tool's result shall carry no loss. | Must | Test |
+| FR-FTN-17 | A training conversation shall never be cut. One that does not fit the context length shall be left out, and the number left out shall be recorded by source. Every training conversation shall end with the token that ends the assistant's turn. | Must | Test |
+| FR-FTN-18 | Each source of fine-tuning data shall be named in a manifest with its version, its checksum and its licence, and shall be verified against that checksum before use, as a corpus shard is (FR-DAT-05, NFR-11). | Must | Test |
+| FR-FTN-19 | Preparing the fine-tuning data shall be deterministic, and shall record by source how many conversations were read, how many each rule removed, and how many were kept. The rules shall remove at least: exact and near duplicates; conversations that are not English; conversations that cannot be written in the conversation format; and conversations in which the assistant names itself as another model or as another maker's. | Must | Test |
+| FR-FTN-20 | A validation split of the fine-tuning data shall be fixed, held out and identified by checksum. The training conversations shall be checked for exact and near-duplicate prompts against every chat evaluation task, the behaviour test, the tool test and the thinking test, and those found shall be removed and counted. | Must | Test |
+| FR-FTN-21 | Before Enos is fine-tuned, the chat stage shall be run from end to end on a smaller base checkpoint that uses the Enos tokenizer **(proposed)**: data preparation, fine-tuning, chat evaluation, the behaviour test, the tool test and the thinking test. The settings of fine-tuning, the learning rate and the mix among them, shall be chosen there by a rule registered beforehand, and not on Enos. | Should | Demo |
+| FR-FTN-22 | CORE shall be computed on the chat checkpoint and reported beside the base model's, to show what fine-tuning cost the base model. | Should | Analysis |
+| FR-FTN-23 | A fine-tuning run shall record the checksum of the base checkpoint it started from, and shall refuse to start from a checkpoint whose tokenizer hash differs from its own. | Must | Test |
+
+## Tool use
+
+Enos is taught to call tools in chat fine-tuning. A conversation declares the tools it offers, the assistant asks for one by name with its arguments, and the result is given back to it. Until 12 December 2026 this specification covered tool use only as reserved tokens and a sandbox. The owner then decided to plan it as [minimind](https://github.com/jingyaogong/minimind) has it. Two things here go beyond minimind: a test with registered pass lines, and training conversations in which every call was run on the real tool.
+
+The owner decided on 12 December 2026 that the open-weight generator writes the tool conversations (FR-TUL-04) and that the tool test is part of G4 (FR-FTN-12). The rest of this section is a proposal until the owner accepts it.
+
+| ID | Requirement | Priority | Verified by |
+| --- | --- | --- | --- |
+| FR-TUL-01 | A conversation may declare a list of tools, each with a name, a short description and its arguments with their types. The assistant shall call a tool by writing its name and its arguments between reserved tokens, and the tool's result shall be given back between reserved tokens. The body of a call is a JSON object **(proposed)**. All of this is part of the conversation format (FR-FTN-15). | Must | Test |
+| FR-TUL-02 | A tool shall be declared in a compact form, one line with its name, its arguments and their types, and a short description **(proposed)**. The format shall carry no instruction text that repeats in every conversation: the reserved tokens say what a tool list, a call and a result are. The share of the context length that a tool list may take in a training conversation shall be set in the config (a quarter **(proposed)**). | Should | Test |
+| FR-TUL-03 | Every tool used in training, in a test or in the reinforcement-learning stage shall be a function kept in a registry in the repository, with its declaration and its implementation. Such a tool shall be deterministic: the same arguments give the same result, with no network, and with a fixed clock or a fixed seed where it needs a time or a random number. | Must | Test |
+| FR-TUL-04 | The tool conversations for fine-tuning shall be written by the open-weight generator model, from the registry's declarations and the team's seed tasks. They shall be made by the builder of the behaviour set and under its rules: provenance on every item, a review sample, and the licence check before any item is used (FR-FTN-05 to 07). | Must | Demo |
+| FR-TUL-05 | The builder shall make a tool conversation in a loop with the registry: when the generator writes a call, the builder runs it, and the tool's own result is given back to the generator before it writes on. No result in a conversation shall be the generator's. A conversation shall be rejected if a call cannot be read, names a tool that was not declared, or has arguments that do not match the declaration. Where a task has a reference answer, a conversation whose final answer does not contain it shall be rejected. The number rejected shall be recorded by reason. | Must | Test |
+| FR-TUL-06 | The tool conversations shall include each of these kinds, with its share set in the config: one call; several calls in turn, where a later call uses an earlier result; several tools declared and one needed; tools declared and none needed, where the right answer calls nothing; and a call whose result is an error, which the answer reports. They shall also include calls beside thinking (FR-THK-06). | Must | Inspection |
+| FR-TUL-07 | The inference engine shall run the tool loop: generate, read the call, run the tool, give the result back, generate again. A call that cannot be read, names a tool that was not declared, or has arguments that do not match shall never be dropped silently: the model is given an error as the result, and an evaluation counts a failed call. The loop shall limit the calls in one answer (8 **(proposed)**) and the length of a result (256 tokens **(proposed)**), and shall report when a limit ended an answer. | Must | Test |
+| FR-TUL-08 | A tool call shall run only a function of the registry that the conversation declared, with arguments checked against its declaration. Nothing the model writes shall be evaluated as code, except under FR-INF-04. Tool execution stays off by default (FR-INF-04). | Must | Test |
+| FR-TUL-09 | The tool test shall be fixed, held out and disjoint from the tool conversations (FR-FTN-20). It shall be graded by rules, with no model: a call is compared with the expected call, and a final answer with the reference answer. It shall report four measures, each against a registered pass line: the share of calls that are well formed; the share of tasks in which the right tool was called with the right arguments; the share of tasks whose final answer is right; and the share of look-alike tasks, which need no tool, that were answered without a call. It shall report the same four for tools that appear in no training conversation. The pass lines, and whether the measures on unseen tools carry any, are TBD (OI-12). | Must | Test |
+
+## Thinking
+
+Enos may write a block of thinking before its answer, to work a task out. The owner decided on 12 December 2026 that Enos gets adaptive thinking, and the same day, after the options were set out, three things about it. The model decides whether to think when it is left alone, and the caller can overrule it. The training text comes from programs, from worked solutions and from the generator, with the generator's kept only where the final answer checks. The thinking test is part of G4 (FR-FTN-12).
+
+minimind has a think block that the caller switches on or off, and its reinforcement learning rewards the block for its length. Three things here go beyond it: the model's own decision, which is one token and can be read; training text whose answers are checked; and a test of whether thinking makes answers right more often.
+
+The rest of this section is a proposal until the owner accepts it.
+
+| ID | Requirement | Priority | Verified by |
+| --- | --- | --- | --- |
+| FR-THK-01 | The assistant may write a block of thinking before its answer, between the reserved thinking tokens. A turn has at most one block, at its start, before any tool call **(proposed)**. The block is part of the conversation format (FR-FTN-15). It is the assistant's text and carries loss (FR-FTN-16). | Must | Test |
+| FR-THK-02 | Thinking shall have three modes. Off: the inference engine never lets the model write the token that opens a block. On: the renderer writes that token, so the model's turn starts inside a block. Auto: neither, and the first token the model writes opens a block, opens a tool call, or starts its answer. In every mode the model shall continue from a start that its training conversations have: no empty block is ever written. Auto is the default. | Must | Test |
+| FR-THK-03 | In auto mode the inference engine shall be able to report the probability the model gave to opening a block, and to apply a threshold to it that the caller sets. | Should | Test |
+| FR-THK-04 | The inference engine shall limit the length of a block of thinking (256 tokens **(proposed)**) and report when the limit ended one. When a conversation is rendered again for a later turn, the thinking of earlier turns shall be left out, in training as in use. | Must | Test |
+| FR-THK-05 | The thinking text for training shall come from three sources: programs that know the steps of a task and write them; datasets that carry worked solutions; and the open-weight generator, under the builder's rules (FR-FTN-05 to 07). A conversation the generator wrote shall be kept only if its task has a reference answer and its final answer contains it, and, where it calls tools, only if it was made in the loop of FR-TUL-05. | Must | Test |
+| FR-THK-06 | A training conversation shall carry thinking where its task takes more than one step, and none where it takes one **(proposed)**. The shares of conversations with thinking, and of conversations with thinking and a tool call in one answer, shall be set in the config. | Must | Inspection |
+| FR-THK-07 | In the tool-task part of the reinforcement-learning stage the reward shall carry a cost for each token of thinking, small enough that no thinking within the limit of FR-THK-04 costs as much as a right answer earns. For one prompt, the answers sampled shall include some that think and some that do not **(proposed)**. No term shall pay for a block of thinking itself (FR-RLS-06). | Must | Test |
+| FR-THK-08 | The thinking test shall be fixed, held out, disjoint from the training conversations (FR-FTN-20), and graded by rules on tasks with reference answers. It shall report: the share of right answers with thinking forced on and with thinking forced off; in auto mode, the share of right answers, the tokens of thinking spent, and the share of answers that think on tasks of one step and on tasks of more; the share of answers that change when the block of thinking is replaced by one from another task; and the measures of the tool test with thinking on (FR-TUL-09). The pass lines, and which of these measures carry one, are TBD (OI-19). | Must | Test |
+| FR-THK-09 | Every test of G4, and the chat evaluation, shall be run in a thinking mode fixed in its registered config (auto **(proposed)**), and each result record shall name the mode. | Must | Inspection |
+
+## Reinforcement-learning stage
+
+After chat fine-tuning the model is trained further by reward: it writes answers, each answer earns a number, and the model is updated towards the answers that earned more. The roadmap has carried such a stage since 2 December 2026, when the owner chose the full constitutional method for alignment. This specification excluded it until 12 December 2026.
+
+The stage has two parts, in this order. The owner decided both parts and their order on 12 December 2026.
+
+- **Tool tasks.** An answer is rewarded by checking it: a rule compares the final answer with a reference, and the calls with the ones the task needs. No model gives the reward. minimind calls this agentic reinforcement learning.
+- **Alignment.** An answer is rewarded with the score that a judge, a model outside Enos, gives it against the team's written constitution. This is the stage chosen on 2 December.
+
+G4 stays the one release gate, as the owner decided on 12 December 2026. Its tests are run on the chat checkpoint from fine-tuning and again on the checkpoint after each part, so there are up to three candidates. A later checkpoint is released only if it passes G4 and is better than the one before it by measures registered beforehand. Otherwise the last checkpoint that passed is released, so a part that fails cannot hold the release.
+
+Neither part is designed. The algorithm, the judge and the cost are open (OI-13 to OI-15, OI-17), and the requirements below are proposals until the owner accepts them. The owner decided on 12 December 2026 that the stage is designed first, and that the rest of that day's wording is accepted only after its design.
+
+| ID | Requirement | Priority | Verified by |
+| --- | --- | --- | --- |
+| FR-RLS-01 | The stage shall start from a named chat checkpoint and record its checksum. It shall reuse the optimizers, the checkpoints and the relay layer. Whether it drives the one trainer is open (OI-14). | Must | Demo |
+| FR-RLS-02 | Every answer the model writes during the stage shall come from the one inference engine, the tool loop included, and be written in the conversation format (FR-INF-05, FR-TUL-07, FR-FTN-15), so that the model that is trained is the model that is used. | Must | Inspection |
+| FR-RLS-03 | The prompts of a step, the random numbers its answers are drawn with, and its update shall depend only on the run's config, seed and global step. The checkpoint shall hold what a resumed run needs to continue them, and a step that a session did not finish shall be done again from its start. | Must | Test |
+| FR-RLS-04 | Every reward shall be a function fixed in a config that is committed before the run it pays, and the run's records shall name that commit. | Must | Inspection |
+| FR-RLS-05 | In the tool-task part the reward shall be computed by rules, with no model, from the task's reference answer and the calls it needs: whether the final answer is right, whether the calls were well formed and were the ones needed, and whether the answer ended within the limits of the tool loop. The tools shall be those of the registry (FR-TUL-03). | Must | Test |
+| FR-RLS-06 | No reward shall pay for form alone. A term that pays for the shape of an answer, such as its length or the presence of a block, shall be small enough that it cannot outweigh the term that pays for a right answer **(proposed)**. | Must | Test |
+| FR-RLS-07 | In the alignment part the reward shall be the score the judge gives an answer that Enos wrote, against the constitution. The judge shall write no text that Enos is trained on. Its name, version, licence and terms of use shall be recorded, and checked for permission to use it in this way, before any score is used (OI-15). | Must | Inspection |
+| FR-RLS-08 | A random sample of the judge's scores, of a set size, shall also be scored by the team, and the agreement between the two shall be recorded before the alignment part starts and when it ends. | Must | Analysis |
+| FR-RLS-09 | Where a judge gave the reward, the behaviour test shall not be graded by that judge alone (OI-8): a pass would then show only that Enos agrees with the judge. | Must | Inspection |
+| FR-RLS-10 | Each part of the stage shall be judged only on held-out tasks and prompts, never on those it trained on. The checkpoint after a part shall become the candidate for release, and the start of the next part, only if it passes G4 (FR-FTN-12) and is better than the candidate before it on that part's registered measures by more than a registered margin. Otherwise the candidate before it stays, and the next part starts from that one. The first candidate is the chat checkpoint from fine-tuning. The measures and the margins are TBD (OI-13). | Must | Analysis |
+| FR-RLS-11 | At a set interval the stage shall report how far the model has moved from the checkpoint it started from, measured on a fixed set of prompts, and the validation loss on the held-out fine-tuning split (FR-FTN-20). | Should | Demo |
+| FR-RLS-12 | Each part shall have a budget registered before it starts, in steps and in compute units **(proposed)**, and shall stop at whichever it reaches first. Its segments shall be recorded in the run log as any other run's (FR-RLY-12). | Must | Test |
+| FR-RLS-13 | The tool-task part shall be built and run first. The alignment part shall reuse its code for writing answers and for the update, with the judge's score in place of the rule. | Must | Inspection |
 
 ## Functional requirements: inference, reporting and release
 
@@ -312,7 +420,7 @@ The suite that judges the behaviour set is written apart from it and checked aga
 | FR-REP-03 | The release command shall assemble weights, tokenizer, config, model card, gate reports, the licence and third-party notices. | Must | Demo |
 | FR-REP-04 | The release command shall refuse to publish a chat model unless passing G3 and G4 records exist for that checkpoint. Publishing a base model shall need its G3 record. | Must | Test |
 | FR-REP-05 | The name Cassandra Enos, without qualifier, shall be used only for the model that passed G3 and G4. A base model or gate checkpoint published earlier shall be labelled as such. | Must | Inspection |
-| FR-REP-06 | The model card shall state the training data, tokenizer, compute used, gate results with their limits, the behaviour test result, and known limitations. | Must | Inspection |
+| FR-REP-06 | The model card shall state the training data, tokenizer, compute used, gate results with their limits, the behaviour test result, the tool test result, the thinking test result, which checkpoint was released (the one from fine-tuning, or the one after a part of the reinforcement-learning stage), and known limitations. | Must | Inspection |
 | FR-REP-07 | Weights shall be published in the safetensors format **(proposed)**. | Should | Inspection |
 
 ## Non-functional requirements
@@ -356,6 +464,8 @@ The field lists, the layout and the command names in this section are proposals 
 | Pass line | Gate, metric, threshold, direction of comparison, and the grading method where one applies | Team | Repository |
 | Result record | The fields of FR-EVL-06 | Evaluation | Repository |
 | Behaviour item | Conversation, category, origin (seed or generated), generator and version, the seed it came from, review status, reviewer label | Behaviour-set builder | Repository |
+| Tool conversation | Conversation, the tools declared, the calls expected, the reference answer, origin, generator and version, the outcome of running its calls, review status | Behaviour-set builder | Repository |
+| Reward | The part of the stage, the terms and their weights, or the judge and its version | Team | Repository |
 
 ### Store layout
 
@@ -409,10 +519,12 @@ A version is an opaque token that a caller may only compare and hand back. A bac
 | data | Downloads, verifies and tokenises shards | FR-DAT-05 to 09 |
 | train | Runs one segment of a run: claim, resume, train, save, release. Needs the account label, the burn rate and the session time. Can take a baton over | FR-TRN, FR-RLY |
 | relay | `status` shows the baton and the run log; `release` frees the caller's own baton after their session died; `takeover` takes a stale baton over and frees it; `usage` sums compute units, hours and tokens; `accept` compares the acceptance runs and writes the acceptance record; `check-store` tries the checkpoint store and reports what works; `compact` reclaims the space deleted checkpoints still hold | FR-RLY-05 to 08, FR-RLY-16 to 18, NFR-15 |
-| eval | Computes validation loss, CORE, chat evaluation or the behaviour test, and writes a result record to the store and to a file. Only `val-loss` is built | FR-EVL, FR-FTN-10 |
+| eval | Computes validation loss, CORE, chat evaluation, the behaviour test, the tool test or the thinking test, and writes a result record to the store and to a file. Only `val-loss` is built | FR-EVL, FR-FTN-10, FR-TUL-09, FR-THK-08 |
 | ablate | Runs an ablation's variants and builds its comparison table | FR-ABL |
-| finetune | Runs chat fine-tuning from a base checkpoint | FR-FTN-01 to 03 |
+| finetune | Prepares the fine-tuning data and runs chat fine-tuning from a base checkpoint | FR-FTN-01 to 03, FR-FTN-15 to 23 |
 | behaviour | Builds the behaviour set, draws review samples, checks overlap with the test suite | FR-FTN-04 to 08 |
+| tools | Builds the tool conversations, runs their calls against the registry, draws review samples | FR-TUL-03 to 06 |
+| rl | Runs one segment of the reinforcement-learning stage | FR-RLS |
 | chat | Opens the chat command line | FR-INF |
 | report | Generates a gate report from result records | FR-REP-01, 02 |
 | release | Assembles and guards a release package | FR-REP-03 to 07 |
@@ -421,7 +533,8 @@ A version is an opaque token that a caller may only compare and hand back. A bac
 
 - **Colab.** The system reads the GPU type and memory at start, and reads tokens from Colab's secret store. It assumes the session can end at any time.
 - **Dataset hosts.** Shards and evaluation tasks are downloaded over HTTPS and checked against recorded checksums.
-- **Generator model.** The behaviour-set builder calls an open-weight model through one function that takes a seed conversation and returns candidates, so the model can be swapped (OI-6).
+- **Generator model.** The behaviour-set builder calls an open-weight model through one function that takes a seed conversation and returns candidates, so the model can be swapped (OI-6). The tool conversations are made through the same function.
+- **Judge model.** The reinforcement-learning stage asks the judge through one function that takes a conversation and returns a score, so the judge can be swapped (OI-15).
 
 ## Constraints, assumptions and dependencies
 
@@ -451,6 +564,10 @@ None of these has been measured. Each names what changes if it turns out wrong.
 | A-5 | The checkpoint store accepts 7–9 GB checkpoints at an upload speed that fits in the last minutes of a session. | The checkpoint interval, the retention count or the backend changes (OI-2). |
 | A-6 | The G1 and G2 lines are defined on FineWeb with the GPT-2 tokenizer. | G1 and G2 use whatever data and tokenizer the public code uses. |
 | A-7 | An open-weight generator exists that the team can run and whose licence allows training on its output. | The team chooses another way to build the behaviour set (OI-6). |
+| A-8 | The generator can write tool conversations in a loop with the registry, and a useful share of them is not rejected (FR-TUL-05). | The owner chooses again who writes them: a program for the calls and the generator for the requests, or a program for all of it. |
+| A-9 | A model at the G3 line can learn to call tools well enough to pass a tool test. | G4 fails on the tool test. The owner revisits its pass lines or its place in G4. |
+| A-10 | A judge model exists whose terms allow scoring Enos's answers for training. | The alignment part of the reinforcement-learning stage does not run, and alignment rests on the behaviour set (OI-15). |
+| A-11 | Thinking makes a model at the G3 line more often right on some kind of task. | G4 fails on the thinking test. The owner revisits its pass lines or its place in G4. |
 
 ### Dependencies
 
@@ -465,7 +582,8 @@ None of these has been measured. Each names what changes if it turns out wrong.
 | nanochat's CORE evaluation and its task data | G3 | MIT; notice kept |
 | Chat fine-tuning and evaluation data | G4 | nanochat's pipeline uses SmolTalk, ARC, GSM8K, HumanEval and MMLU. The Enos mix is TBD (OI-7) |
 | Checkpoint store backend | Relay | A private Hugging Face repository (OI-2, resolved). Built, and tried only against a stand-in |
-| Open-weight generator model | Behaviour set | TBD (OI-6) |
+| Open-weight generator model | Behaviour set and tool conversations | TBD (OI-6) |
+| Judge model | The alignment part of the reinforcement-learning stage | TBD (OI-15) |
 
 ## Verification and acceptance: gate criteria and traceability
 
@@ -486,7 +604,7 @@ None of these has been measured. Each names what changes if it turns out wrong.
 | G1 | Validation loss on FineWeb, GPT-2 Small line (124M) | ≤ 3.28 | Result record, run log, relay acceptance record |
 | G2 | Validation loss on FineWeb, GPT-2 Medium line (350M) | ≤ 2.92 | Result record, run log, the four ablation decisions |
 | G3 | CORE, all tasks, no caps | > 0.2565, the GPT-2 XL line | Result record, run log, CORE parity record, memory check |
-| G4 | Behaviour test per category, and chat evaluation | Per-category lines TBD (OI-5); chat evaluation does not drop beyond the registered tolerance (OI-9) | Behaviour test record, chat evaluation record, review log, generator licence record |
+| G4 | Behaviour test per category, the tool test, the thinking test, and chat evaluation | Per-category lines TBD (OI-5); tool-test lines TBD (OI-12); thinking-test lines TBD (OI-19); chat evaluation does not drop beyond the registered tolerance (OI-9) | Behaviour test record, tool test record, thinking test record, chat evaluation record, review log, generator licence record. For a candidate from the reinforcement-learning stage, also the comparison of FR-RLS-10 and the record of the judge's terms |
 
 A gate is accepted when its evidence is in the repository and its result record shows a pass against a pass line registered before the run. A gate result from one seed is accepted as single-seed and reported that way.
 
@@ -499,7 +617,7 @@ A gate is accepted when its evidence is in the repository and its result record 
 | Muon and AdamW; bf16 compute on fp32 weights | FR-TRN-01, FR-MOD-07 |
 | G0 shape probe on the L4 and the A100 | FR-BEN-06 to 11 |
 | G1 and G2 on FineWeb with the GPT-2 tokenizer | FR-DAT-01, FR-EVL-01 |
-| Tokenizer reserves conversation and tool tokens before pretraining | FR-DAT-03, FR-FTN-03 |
+| Tokenizer reserves the conversation, tool and thinking tokens before pretraining | FR-DAT-03, FR-DAT-11, FR-FTN-03 |
 | Relay training across sessions | FR-RLY-01 to 15, NFR-02, NFR-05, NFR-12 |
 | Checkpoint contents; saved every 20–30 minutes and at session end | FR-RLY-01, FR-RLY-02 |
 | Baton file and a run-log line per segment | FR-RLY-05 to 08, FR-RLY-12 |
@@ -508,12 +626,15 @@ A gate is accepted when its evidence is in the repository and its result record 
 | Pass lines registered before each gate | FR-EVL-05, FR-ABL-02, FR-FTN-10 |
 | G3 by CORE from nanochat's script, all tasks, no caps | FR-EVL-02, FR-EVL-03 |
 | Every result states GPU type, hours, tokens, seeds and what was not tested | FR-EVL-06, FR-EVL-08, FR-REP-01, NFR-16 |
-| Chat model with a light alignment pass | FR-FTN-01 to 03, FR-EVL-04 |
+| Chat fine-tuning from the base model | FR-FTN-01 to 03, FR-FTN-15 to 23, FR-EVL-04 |
+| Tool use, taught in fine-tuning and tested in G4 | FR-TUL-01 to 09, FR-FTN-12 |
+| Adaptive thinking, decided by the model and tested in G4 | FR-THK-01 to 09, FR-FTN-12 |
+| Reinforcement-learning stage: tool tasks, then alignment against the constitution | FR-RLS-01 to 13 |
 | Behaviour set: team seeds, a model expands, the team reviews | FR-FTN-04 to 07 |
 | Fixed held-out suite with harmless look-alikes | FR-FTN-08 to 11 |
 | If G4 fails, the chat model is held | FR-FTN-12, FR-FTN-13, FR-REP-04 |
 | Release at G4 with a report | FR-REP-01 to 07 |
-| Out of scope: mixture-of-experts, pooled parallel training, reinforcement learning, other languages | FR-MOD-01, FR-TRN-07, FR-FTN-14, FR-DAT-10 |
+| Out of scope: mixture-of-experts, pooled parallel training, other languages | FR-MOD-01, FR-TRN-07, FR-DAT-10 |
 
 Requirements that do not appear in this table have no roadmap source. They are engineering detail added by this document: config hashing, clean stops, atomic writes, the storage interface, inference, secrets handling and testing.
 
@@ -532,10 +653,16 @@ Requirements that do not appear in this table have no roadmap source. They are e
 | R-9 | The paying account loses access in the middle of a run. | The run stalls until compute is bought on another account. | The run lives in the checkpoint store, not in the account: another member takes the stale baton over by command (FR-RLY-08) and resumes. |
 | R-10 | A leaked token gives write access to the checkpoint store. | Weights are corrupted or replaced. | Secrets handling (NFR-07), limited access (NFR-08), checksums and safe loading (NFR-09). |
 | R-11 | The hour estimates are scaled from 8×H100 records and not measured. | The total could pass 500 L4-hours. | G0 and G1 measure real throughput before the larger gates are committed to. |
+| R-12 | A model at the G3 line cannot call tools well enough to pass the tool test. | G4 fails although the behaviour test passes, and the release is held. | A compact tool list (FR-TUL-02), every training call run against the real tool (FR-TUL-05), look-alike tasks (FR-TUL-06), the rehearsal at small size (FR-FTN-21), and the tool-task part of the reinforcement-learning stage (FR-RLS-05). |
+| R-13 | The reinforcement-learning stage learns to earn its reward without doing the task, or moves far from the chat model. | A model that scores better and answers worse. | Rewards registered and computed by rule (FR-RLS-04, FR-RLS-05), no pay for form alone (FR-RLS-06), judging on held-out tasks with the fine-tuned model as the fallback (FR-RLS-10), the report of how far the model moved (FR-RLS-11). |
+| R-14 | The judge scores badly, or its terms forbid this use. | The alignment part cannot run, or trains Enos towards the judge's errors. | Terms checked first (FR-RLS-07), the team's own scores on a sample (FR-RLS-08), a behaviour test not graded by the judge alone (FR-RLS-09). |
+| R-15 | A tool list, tool results and thinking use up the context length. | Conversations are left out of training, or answers are cut short. | A compact tool list with a set share of the context (FR-TUL-02), limits in the tool loop and on thinking (FR-TUL-07, FR-THK-04), a count of the conversations left out (FR-FTN-17), and the open choice of a longer context for the chat stage (OI-18). |
+| R-16 | The generator writes tool conversations with wrong calls or wrong answers. | The model is trained on mistakes. | Every call run against the registry and the reference-answer check (FR-TUL-05), the review sample (FR-FTN-06). |
+| R-17 | Thinking does not help a model at the G3 line, or the model thinks everywhere or nowhere. | G4 fails on the thinking test, and the release is held although the other tests pass. | Thinking text whose answers are checked (FR-THK-05), thinking only where a task takes steps (FR-THK-06), a cost on thinking in the reinforcement-learning stage (FR-THK-07), and the rehearsal at small size, which shows it early (FR-FTN-21). |
 
 ## Open issues
 
-The first seven come from the roadmap. The last four were found while writing this document.
+The first seven come from the roadmap. The next four were found while writing this document. OI-12 to OI-19 were added on 12 December 2026 with tool use, the reinforcement-learning stage and thinking.
 
 | ID | Issue | Blocks | From |
 | --- | --- | --- | --- |
@@ -544,12 +671,20 @@ The first seven come from the roadmap. The last four were found while writing th
 | OI-3 | Workstream owners. | Every requirement group | Roadmap |
 | OI-4 | The split of compute units between gates. | NFR-15 | Roadmap |
 | OI-5 | Behaviour-test pass lines for each category. | FR-FTN-10, G4 | Roadmap |
-| OI-6 | Which open-weight model expands the seeds, and its licence check. | FR-FTN-04, FR-FTN-07 | Roadmap |
+| OI-6 | Which open-weight model expands the seeds, and its licence check. Since 12 December 2026 it also writes the tool conversations. | FR-FTN-04, FR-FTN-07, FR-TUL-04 | Roadmap |
 | OI-7 | The rest of the fine-tuning data mix. | FR-FTN-02 | Roadmap |
 | OI-8 | How behaviour-test answers are graded: by the team, by fixed rules, or by a judge model. | FR-FTN-11, G4 | This document |
 | OI-9 | What the chat evaluation is compared with to show no drop, and the tolerance. A fine-tune without the behaviour set is the cleanest comparison and costs one extra fine-tune. | FR-FTN-12, G4 | This document |
 | OI-10 | Python and PyTorch versions, and the config file format. **Resolved on 1 December 2026:** Python 3.12 only. PyTorch pinned to 2.10.0, the newest version confirmed in a Colab runtime image (2026.04); a notebook installs the pin only when the runtime's version differs. Configs are TOML files. Dependencies are locked with uv. **Amended on 5 December 2026,** after a Colab runtime was seen to be Python 3.13.16 with PyTorch 2.14.1: on Colab the install script has uv build a Python 3.12 environment from the lock file, in `.venv` inside the checkout, and the notebooks put it first on the session's PATH. `enos` refuses any other Python, with no override (NFR-17). The pinned PyTorch is therefore always installed into that environment, whatever the runtime's own version, and the rule above, to install the pin only when the runtime's version differs, no longer applies. Built and tested on a CPU; not yet tried on Colab. | Nothing | This document |
 | OI-11 | The proposed values to accept or change: two retained checkpoints, a stale limit of three checkpoint intervals, ten-minute CPU tests, safetensors, and the command names. | FR-RLY-04, FR-RLY-07, NFR-14, FR-REP-07 | This document |
+| OI-12 | Tool-test pass lines, and whether the measures on tools unseen in training carry pass lines. | FR-TUL-09, G4 | The decisions of 12 December 2026 |
+| OI-13 | The algorithm of the reinforcement-learning stage, and the measures and the margin by which its checkpoint is compared with the fine-tuned one. | FR-RLS-10 | The decisions of 12 December 2026 |
+| OI-14 | Whether the reinforcement-learning stage can drive the one trainer, and how a step of it resumes under the relay. | FR-RLS-01, FR-RLS-03 | Roadmap |
+| OI-15 | The alignment part: the constitution, the judge model and its terms of use, whether its scores are the reward or train a preference model of the team's own, the supervised stage of the method, and how a step that is done again after a lost session is scored, since a judge may not give the same score twice (FR-RLS-03, NFR-02). | FR-RLS-07 to 09 | Roadmap |
+| OI-16 | The design of adaptive thinking. **Resolved on 12 December 2026:** the model decides when it is left alone and the caller can overrule it (FR-THK-02); the training text comes from programs, worked solutions and the generator, with the generator's kept only where the final answer checks (FR-THK-05); and the thinking test is part of G4 (FR-FTN-12). FR-THK specifies it. Its pass lines are OI-19. | Nothing | The decisions of 12 December 2026 |
+| OI-17 | The compute for the reinforcement-learning stage, for making the tool conversations, and for the rehearsal of the chat stage (FR-FTN-21). The roadmap's 265–500 L4-hours include none of them. | NFR-15, OI-4 | Roadmap |
+| OI-18 | The context length of the chat stage: 2,048 as in pretraining, or longer. A tool list, tool results and thinking all use it. | FR-TUL-02, FR-FTN-17 | Roadmap |
+| OI-19 | Thinking-test pass lines, and which of its measures carry one. | FR-THK-08, G4 | The decisions of 12 December 2026 |
 
 These are not open decisions, because the four ablations set them: the Enos corpus, vocabulary size, context length, batch size, which public tricks stay, and whether the n-gram table is used.
 
@@ -566,10 +701,17 @@ These are not open decisions, because the four ablations set them: the Enos corp
 - The Hugging Face backend has run only against a stand-in written from that documentation. Upload speed, the quota, rate limits and behaviour under Xet storage are unknown.
 - The 7–9 GB checkpoint size is the roadmap's estimate and not a measurement.
 - No dataset licence and no generator licence has been checked.
-- The diagrams show the intended design. Most of what they show is not built yet.
+- The diagrams show the design of 1 December 2026. Most of what they show is not built yet, and they show none of tool use, thinking and the reinforcement-learning stage.
+- Tool use, thinking, the reinforcement-learning stage and FR-FTN-15 to 23 were specified on 12 December 2026 from a comparison with minimind and nanochat. None of it is built, and the two later stages are not designed. What the two projects do was read in their repositories on that day; [the record](implementations/2026-12-12-chat-stage-plan.md) says which files were read and which were not.
+- The token counts behind FR-TUL-02 were measured once, on a CPU, with the GPT-2 vocabulary, on text written for the purpose: eight tools took 744 tokens as JSON schemas and 173 as one line each. Enos's own tokenizer is not built, and its counts will differ.
+- Whether a model at the G3 line can pass a tool test is not known (A-9). minimind's README reports 12 of 20 on its own tool tasks after fine-tuning and 17 of 20 after reinforcement learning, for a 64M model. The script that scored them was not read.
+- Whether thinking makes a model at the G3 line more often right is not known (A-11). The roadmap gives it as general experience that such a model scores close to zero on GSM8K, and minimind measures no effect of its think block.
+- The reinforcement-learning stage has no cost estimate. The roadmap's 265–500 L4-hours do not include it (OI-17).
+- The reserved tokens were accepted on 12 December 2026. No tokenizer has been trained with them, and the Enos tokenizer is not built.
 
 ### Sources
 
 - [Cassandra Enos Roadmap Plan](ROADMAP.md), for gates, estimates, decisions and open questions.
 - [nanochat](https://github.com/karpathy/nanochat), for its licence, its script layout and the reference chat pipeline.
 - [modded-nanogpt](https://github.com/KellerJordan/modded-nanogpt), for the baseline recipe and the G1 and G2 records, as cited in the roadmap.
+- [minimind](https://github.com/jingyaogong/minimind), for its tool use, reinforcement learning and thinking, as compared on 12 December 2026.
