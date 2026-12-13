@@ -9,7 +9,7 @@ in it can be rebuilt from the manifest.
 from pathlib import Path
 
 from cassandra_enos.data.fetch import fetch_shard
-from cassandra_enos.data.manifest import Manifest, ShardEntry
+from cassandra_enos.data.manifest import Manifest, ManifestError, ShardEntry
 from cassandra_enos.data.shards import (
     ShardFormatError,
     TokenArray,
@@ -29,6 +29,14 @@ class ShardStore:
         keep_raw: bool = False,
         evict: bool = True,
     ) -> None:
+        # Token ids mean nothing under another vocabulary, so a dataset of
+        # ids is refused before anything is fetched (FR-DAT-04).
+        if manifest.vocab_hash and manifest.vocab_hash != tokenizer.vocab_hash:
+            raise ManifestError(
+                f"dataset {manifest.name!r} holds token ids of the vocabulary "
+                f"{manifest.vocab_hash[:16]}, and the tokenizer {tokenizer.name!r} is "
+                f"{tokenizer.vocab_hash[:16]}"
+            )
         self.manifest = manifest
         self.tokenizer = tokenizer
         self._keep_raw = keep_raw

@@ -1,17 +1,23 @@
 # The model for gate G1: the GPT-2 Small line, validation loss at most 3.28 on
 # FineWeb with the GPT-2 tokenizer.
 #
-# PROVISIONAL. The model shape below is the plan. The data source, its
-# validation split, and every value under [train], [optim], [schedule] and
-# [eval] are placeholders taken from published recipes. None has been run.
-# They are settled, and this config made ready, when G1 is prepared.
+# PROVISIONAL. Settled on 13 December 2026 by the owner: the data (the token
+# stream of the public records, see data/fineweb10b-gpt2/manifest.toml), the
+# validation split (the first 10,485,760 tokens of its one validation shard,
+# as the public line defines it) and the length (20,000 steps). Not settled:
+# the values under [optim] and [schedule], which are the schema's defaults
+# and have never been run. The config is made ready when the owner has
+# accepted them.
+#
+# 20,000 steps of 32 sequences of 1,024 tokens are 655,360,000 tokens: the
+# first seven training shards. The pass line is registry/pass_lines/g1.toml.
 
 [meta]
 name = "g1"
 description = "GPT-2 Small line, depth 12"
 gate = "G1"
 status = "provisional"
-provisional_reason = "The FineWeb source, its validation split and the training settings are decided when G1 is prepared."
+provisional_reason = "The optimizer and schedule values are the schema's defaults and are not yet accepted by the owner. The data, the validation split and the length were settled on 13 December 2026."
 
 [model]
 depth = 12
@@ -23,8 +29,8 @@ vocab_size = 50257
 vocab_hash = "3a4b6223002dad579b85d80ae409ecb3fc2519c7a5e1072261eb26dde9b0b5a0"
 
 [data]
-manifest = ""
-manifest_hash = ""
+manifest = "data/fineweb10b-gpt2/manifest.toml"
+manifest_hash = "404bd433d8c1faf82f8c334cebb8084b5b501f5bc49ff53b612d02c1bb513701"
 
 [train]
 batch_size = 32

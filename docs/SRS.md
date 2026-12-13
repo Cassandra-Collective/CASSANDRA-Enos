@@ -170,7 +170,7 @@ The benchmark of FR-BEN-01 to 05 was gate G0 until 5 December 2026. It stays as 
 | FR-DAT-03 | The Enos tokenizer shall reserve conversation and tool tokens before pretraining starts, so that fine-tuning adds no new token ids. | Must | Test |
 | FR-DAT-04 | A tokenizer shall be identified by a hash of its vocabulary, recorded in every config that uses it. | Must | Test |
 | FR-DAT-05 | The data pipeline shall download corpus shards (FineWeb, ClimbMix) and verify each against a recorded checksum before use. | Must | Test |
-| FR-DAT-06 | Tokenising a shard shall be deterministic: the same shard and tokenizer give byte-identical output. | Must | Test |
+| FR-DAT-06 | Tokenising a shard shall be deterministic: the same shard and tokenizer give byte-identical output. A shard that is published as token ids shall not be tokenised again: it shall be verified against its checksum, refused under any tokenizer but the one whose vocabulary it names, and stored with its ids unchanged. Before such a dataset is first used, a sample of it shall be decoded and encoded again with the project's tokenizer, and the count of documents that come back unchanged recorded. | Must | Test |
 | FR-DAT-07 | The data position shall be a serialisable cursor (shard, offset, pass number), so that a resumed run reads exactly the tokens an uninterrupted run would. | Must | Test |
 | FR-DAT-08 | The validation split shall be fixed, held out from training, and identified by checksum in every result record. | Must | Inspection |
 | FR-DAT-09 | The pipeline shall fetch only the shards a segment needs and stay within the session's local disk. | Should | Demo |
@@ -458,7 +458,8 @@ None of these has been measured. Each names what changes if it turns out wrong.
 | --- | --- | --- |
 | Google Colab | All GPU work | GPU types, limits and unit prices can change |
 | PyTorch | Model, training, inference | Pinned to 2.10.0 in the lock file (OI-10, resolved) |
-| FineWeb and ClimbMix | Pretraining and validation text | Licences to be recorded (NFR-11) |
+| FineWeb | Training and validation tokens of G1 and G2: the GPT-2 token ids of its 10-billion-token sample, from the Hugging Face dataset `kjj0/fineweb10B-gpt2` at one fixed revision, which is the token stream the public records read | The shards: MIT, by their dataset card. The text: ODC-By 1.0 and the CommonCrawl Terms of Use. Recorded on 13 December 2026 (NFR-11) |
+| ClimbMix | Candidate pretraining text for Enos | Licence to be recorded (NFR-11) |
 | GPT-2 tokenizer | G1 and G2 | OpenAI's vocabulary files are kept in the repository under their Modified MIT licence and checked against pinned hashes on load. Encoding is done by the tiktoken library |
 | NumPy, safetensors, tiktoken | Token shards, checkpoint tensors, byte-pair encoding | Pinned in the lock file |
 | huggingface_hub | The checkpoint store | 2.5.0 in the lock file. It brings the Hub's own transfer extension, `hf-xet`, which is not code of this project |
