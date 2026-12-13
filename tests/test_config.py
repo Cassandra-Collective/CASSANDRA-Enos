@@ -12,6 +12,7 @@ from cassandra_enos.config import (
     ProvisionalConfigError,
     named_configs,
 )
+from cassandra_enos.relay.acceptance import needs_acceptance
 
 # A value for each field that differs from the tiny config's and is still valid.
 # Fields not listed here are perturbed by type.
@@ -186,7 +187,22 @@ def test_invalid_toml_and_missing_files_are_reported(tmp_path: Path) -> None:
 
 
 def test_the_named_configs_exist() -> None:
-    assert {"tiny", "bench", "accept", "g1", "g2", "enos"} <= set(named_configs())
+    assert {"tiny", "bench", "accept", "rehearse", "g1", "g2", "enos"} <= set(named_configs())
+
+
+def test_the_rehearsal_trains_what_g1_trains_and_names_no_gate() -> None:
+    rehearse, g1 = Config.named("rehearse"), Config.named("g1")
+    # Everything that decides the result is G1's, so one hash covers both.
+    assert rehearse.canonical_hash() == g1.canonical_hash()
+    for section in ("model", "tokenizer", "data", "train", "optim", "schedule", "eval"):
+        assert getattr(rehearse, section) == getattr(g1, section), section
+    # It may train, and it is not a gate run: its result is never a gate result.
+    rehearse.require_ready()
+    assert rehearse.meta.gate == ""
+    assert g1.meta.gate == "G1"
+    # The gate-run guard asks an acceptance record of G1 and nothing of the rehearsal.
+    assert needs_acceptance(g1)
+    assert not needs_acceptance(rehearse)
 
 
 @pytest.mark.parametrize(

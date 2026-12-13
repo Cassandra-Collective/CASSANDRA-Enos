@@ -1,0 +1,48 @@
+# A rehearsal of gate G1: the G1 model, on G1's data, for G1's length, under a
+# config that names no gate.
+#
+# Why it exists. A G1 run may not start until the relay acceptance test has
+# passed (FR-RLY-18), and that test is not ready. The owner decided on
+# 13 December 2026 to train the real model on the real data first, as a
+# rehearsal: to see the real speed, whether the loss heads towards 3.28, what
+# validation costs, and whether a run resumes across sessions in practice.
+#
+# What it is not. It is not G1 and its result is never a gate result: a run
+# records the gate it was started for, this one records none, and a pass line
+# judges only a run started for its gate. G1 trains again from nothing.
+#
+# Everything that decides the result is G1's: this config and configs/g1.toml
+# have the same hash, and a test keeps them so. The optimizer and schedule
+# values are the schema's defaults, which the owner accepted on 13 December
+# 2026 for this first real run, and only for it. They have never been run on
+# real data.
+#
+# 20,000 steps of 32 sequences of 1,024 tokens are 655,360,000 tokens: the
+# first seven training shards. Nothing of this has run on a GPU.
+
+[meta]
+name = "rehearse"
+description = "A rehearsal of G1: its model, data and length, naming no gate"
+
+[model]
+depth = 12
+context_length = 1024
+
+[tokenizer]
+name = "gpt2"
+vocab_size = 50257
+vocab_hash = "3a4b6223002dad579b85d80ae409ecb3fc2519c7a5e1072261eb26dde9b0b5a0"
+
+[data]
+manifest = "data/fineweb10b-gpt2/manifest.toml"
+manifest_hash = "404bd433d8c1faf82f8c334cebb8084b5b501f5bc49ff53b612d02c1bb513701"
+
+[train]
+batch_size = 32
+micro_batch_size = 8
+total_steps = 20000
+precision = "bf16"
+
+[eval]
+val_tokens = 10485760
+val_interval = 500
