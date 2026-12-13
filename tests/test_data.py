@@ -11,6 +11,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from cassandra_enos.config import Config
 from cassandra_enos.data import (
     ChecksumMismatchError,
     Cursor,
@@ -28,12 +29,21 @@ from cassandra_enos.data import (
     sha256_file,
     tokenise_shard,
 )
-from cassandra_enos.data.shards import HEADER_BYTES, read_header, token_dtype
+from cassandra_enos.data.shards import (
+    HEADER_BYTES,
+    TOKEN_BIN_MAGIC,
+    TOKEN_BIN_VERSION,
+    read_header,
+    token_dtype,
+)
+from cassandra_enos.eval import load_pass_line
 from cassandra_enos.tokenizer import load_tokenizer
 
 from .conftest import CORPUS_MANIFEST, REPO
 
 BYTE = load_tokenizer("byte")
+FINEWEB_MANIFEST = REPO / "data" / "fineweb10b-gpt2" / "manifest.toml"
+FINEWEB_REVISION = "889765ea1f903759787add96995d81171b632d0c"
 
 
 def write_dataset(
@@ -418,3 +428,246 @@ def test_a_dataset_without_a_validation_split_is_reported(tmp_path: Path) -> Non
     manifest = load_manifest(write_dataset(tmp_path / "d", [("t", "train", ["abcdef"])]))
     with pytest.raises(DataError, match="no val shard"):
         ValidationSet(ShardStore(manifest, BYTE, tmp_path / "cache"), context_length=2)
+
+
+# Shards that are already token ids (FR-DAT-04, FR-DAT-05, FR-DAT-06)
+
+
+def token_bin(
+    tokens: list[int],
+    *,
+    magic: int = TOKEN_BIN_MAGIC,
+    version: int = TOKEN_BIN_VERSION,
+    count: int | None = None,
+) -> bytes:
+    """A shard in the public speedrun layout: 256 int32, then the ids as uint16."""
+    header = np.zeros(256, dtype="<i4")
+    header[:3] = (magic, version, len(tokens) if count is None else count)
+    return header.tobytes() + np.asarray(tokens, dtype="<u2").tobytes()
+
+
+def write_token_dataset(
+    folder: Path,
+    shards: list[tuple[str, str, list[int]]],
+    *,
+    vocab_hash: str | None = BYTE.vocab_hash,
+    fmt: str = "token-bin",
+) -> Path:
+    """Write a small dataset of token ids and its manifest. Returns the manifest path."""
+    folder.mkdir(parents=True, exist_ok=True)
+    lines = ['name = "ids"', 'language = "en"', 'licence = "test data"', f'format = "{fmt}"']
+    if vocab_hash is not None:
+        lines.append(f'vocab_hash = "{vocab_hash}"')
+    for name, split, tokens in shards:
+        payload = token_bin(tokens)
+        (folder / name).write_bytes(payload)
+        lines += [
+            "",
+            "[[shards]]",
+            f'name = "{name}"',
+            f'split = "{split}"',
+            f'url = "{name}"',
+            f'sha256 = "{hashlib.sha256(payload).hexdigest()}"',
+            f"size_bytes = {len(payload)}",
+        ]
+    manifest = folder / "manifest.toml"
+    manifest.write_text("\n".join(lines) + "\n")
+    return manifest
+
+
+def test_a_shard_of_token_ids_is_rewrapped_with_its_ids_unchanged(tmp_path: Path) -> None:
+    ids = [256, 104, 105, 256, 0, 255, 33]
+    manifest = load_manifest(write_token_dataset(tmp_path / "d", [("t.bin", "train", ids)]))
+    entry = manifest.shards[0]
+    outputs = []
+    for attempt in ("first", "second"):
+        out = tmp_path / attempt / "t.tok"
+        header = tokenise_shard(
+            manifest.base_dir / entry.url, "token-bin", BYTE, out, source_sha256=entry.sha256
+        )
+        tokens = open_token_shard(out, vocab_hash=BYTE.vocab_hash, source_sha256=entry.sha256)
+        assert tokens.tolist() == ids
+        assert header == read_header(out)
+        assert (header.n_tokens, header.token_bytes) == (len(ids), 2)
+        outputs.append(out.read_bytes())
+    assert outputs[0] == outputs[1], "the same shard and vocabulary give the same bytes"
+
+
+def test_token_ids_and_the_text_they_came_from_give_the_same_token_shard(tmp_path: Path) -> None:
+    text = load_manifest(write_dataset(tmp_path / "text", [("t", "train", ["ab", "c"])]))
+    from_text = tmp_path / "from-text.tok"
+    tokenise_shard(
+        text.base_dir / "t", "jsonl", BYTE, from_text, source_sha256=text.shards[0].sha256
+    )
+    ids = open_token_shard(
+        from_text, vocab_hash=BYTE.vocab_hash, source_sha256=text.shards[0].sha256
+    ).tolist()
+
+    given = load_manifest(write_token_dataset(tmp_path / "ids", [("t.bin", "train", ids)]))
+    from_ids = tmp_path / "from-ids.tok"
+    tokenise_shard(
+        given.base_dir / "t.bin",
+        "token-bin",
+        BYTE,
+        from_ids,
+        source_sha256=given.shards[0].sha256,
+    )
+    # Only the recorded source differs: the two files hold the same ids in the same layout.
+    assert from_ids.read_bytes()[HEADER_BYTES:] == from_text.read_bytes()[HEADER_BYTES:]
+
+
+def test_a_dataset_of_token_ids_is_read_like_any_other(tmp_path: Path) -> None:
+    manifest = load_manifest(
+        write_token_dataset(
+            tmp_path / "d",
+            [
+                ("train-a.bin", "train", list(range(10))),
+                ("train-b.bin", "train", list(range(100, 107))),
+                ("val-a.bin", "val", list(range(200, 220))),
+            ],
+        )
+    )
+    store = ShardStore(manifest, BYTE, tmp_path / "cache")
+    stream = SequenceStream(store, context_length=3)
+    inputs, targets = stream.next_batch(4)
+    # Two sequences from the first shard, then the second shard: 10 tokens hold
+    # three windows of 4, and the third would need an eleventh.
+    assert inputs.tolist() == [[0, 1, 2], [3, 4, 5], [6, 7, 8], [100, 101, 102]]
+    assert targets.tolist() == [[1, 2, 3], [4, 5, 6], [7, 8, 9], [101, 102, 103]]
+    assert not list((tmp_path / "cache").rglob("*.bin")), "the fetched copies are not kept"
+
+    validation = ValidationSet(store, context_length=4, max_tokens=8)
+    scored = [batch_inputs.tolist() for batch_inputs, _ in validation.batches(8)]
+    assert scored == [[[200, 201, 202, 203], [204, 205, 206, 207]]]
+    assert validation.checksum == manifest.val_split_checksum()
+
+
+@pytest.mark.parametrize(
+    ("payload", "message"),
+    [
+        (token_bin([1, 2, 3], magic=20240521), "not a token-bin shard"),
+        (token_bin([1, 2, 3], version=2), "version 2 is not supported"),
+        (token_bin([1, 2, 3])[:-2], "does not match its header"),
+        (token_bin([1, 2, 3]) + b"\x00\x00", "does not match its header"),
+        (token_bin([1, 2, 3], count=-1), "does not match its header"),
+        (token_bin([1, 2, 3])[:100], "shorter than a token-bin header"),
+        (token_bin([1, 257, 3]), "token id 257 is outside the vocabulary of 257"),
+    ],
+)
+def test_a_damaged_shard_of_token_ids_is_refused_and_leaves_nothing(
+    tmp_path: Path, payload: bytes, message: str
+) -> None:
+    raw = tmp_path / "t.bin"
+    raw.write_bytes(payload)
+    out = tmp_path / "out" / "t.tok"
+    with pytest.raises(ShardFormatError, match=message):
+        tokenise_shard(raw, "token-bin", BYTE, out, source_sha256="0" * 64)
+    assert not out.exists()
+    assert not list(tmp_path.rglob("*.partial"))
+
+
+def test_a_dataset_of_token_ids_must_name_its_vocabulary(tmp_path: Path) -> None:
+    with pytest.raises(ManifestError, match="must name its vocabulary"):
+        load_manifest(
+            write_token_dataset(tmp_path / "a", [("t.bin", "train", [1])], vocab_hash=None)
+        )
+    with pytest.raises(ManifestError, match="must name its vocabulary"):
+        load_manifest(
+            write_token_dataset(tmp_path / "b", [("t.bin", "train", [1])], vocab_hash="abc")
+        )
+    # A text dataset is tokenised here, so it has no vocabulary of its own to name.
+    with pytest.raises(ManifestError, match="a text dataset is tokenised here"):
+        load_manifest(write_token_dataset(tmp_path / "c", [("t.bin", "train", [1])], fmt="jsonl"))
+
+
+def test_token_ids_are_refused_under_another_tokenizer_before_anything_is_fetched(
+    tmp_path: Path,
+) -> None:
+    manifest = load_manifest(write_token_dataset(tmp_path / "d", [("t.bin", "train", [1, 2, 3])]))
+    with pytest.raises(ManifestError, match="holds token ids of the vocabulary"):
+        ShardStore(manifest, load_tokenizer("gpt2"), tmp_path / "cache")
+    assert not (tmp_path / "cache").exists()
+
+
+def test_the_manifest_hash_of_token_ids_covers_their_vocabulary(tmp_path: Path) -> None:
+    shards = [("t.bin", "train", [1, 2, 3])]
+    ours = load_manifest(write_token_dataset(tmp_path / "a", shards))
+    same = load_manifest(write_token_dataset(tmp_path / "b", shards))
+    other = load_manifest(write_token_dataset(tmp_path / "c", shards, vocab_hash="1" * 64))
+    assert ours.identity_hash() == same.identity_hash()
+    assert ours.identity_hash() != other.identity_hash()
+
+
+# The FineWeb shards of gates G1 and G2 (FR-DAT-05, FR-DAT-08, FR-EVL-01, FR-EVL-05, NFR-11)
+#
+# Nothing here uses the network: the manifest is read, and no shard is fetched.
+
+
+def test_the_fineweb_manifest_names_the_public_shards_at_one_revision() -> None:
+    manifest = load_manifest(FINEWEB_MANIFEST)
+    assert manifest.format == "token-bin"
+    assert manifest.vocab_hash == load_tokenizer("gpt2").vocab_hash
+    assert "MIT" in manifest.licence
+    assert "ODC-By" in manifest.licence
+    assert "CommonCrawl" in manifest.licence
+
+    train, val = manifest.split("train"), manifest.split("val")
+    assert [shard.name for shard in train] == [
+        f"fineweb_train_{index:06d}.bin" for index in range(1, 104)
+    ]
+    assert [shard.name for shard in val] == ["fineweb_val_000000.bin"]
+    assert val[0].sha256 == "5b95c8e0966f0861685b307b23dc5ae42b228ef74b28cb499784ae021f201640"
+    # A fixed revision, over https: a shard cannot change under the manifest.
+    prefix = f"https://huggingface.co/datasets/kjj0/fineweb10B-gpt2/resolve/{FINEWEB_REVISION}/"
+    assert all(shard.url == prefix + shard.name for shard in manifest.shards)
+    # 1,024 bytes of header, then two bytes a token.
+    assert sum((shard.size_bytes - 1024) // 2 for shard in train) == 10_255_324_043
+    assert (val[0].size_bytes - 1024) // 2 == 100_000_000
+
+
+def test_the_fineweb_manifest_is_what_its_tool_writes() -> None:
+    spec = importlib.util.spec_from_file_location(
+        "make_fineweb_manifest", REPO / "tools" / "make_fineweb_manifest.py"
+    )
+    assert spec is not None
+    assert spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    assert module.REVISION == FINEWEB_REVISION
+    assert load_tokenizer("gpt2").vocab_hash == module.GPT2_VOCAB_HASH
+    manifest = load_manifest(FINEWEB_MANIFEST)
+    rows = [(shard.name, shard.split, shard.sha256, shard.size_bytes) for shard in manifest.shards]
+    assert module.render(rows) == FINEWEB_MANIFEST.read_text(encoding="utf-8")
+    # The tool orders a listing the way the manifest is ordered, whatever order it comes in.
+    listing = [
+        {"path": name, "lfs": {"oid": sha256, "size": size}}
+        for name, _, sha256, size in reversed(rows)
+    ] + [{"path": "README.md"}]
+    assert module.shards(listing) == rows
+
+
+def test_the_g1_config_trains_on_the_fineweb_manifest() -> None:
+    config = Config.named("g1")
+    manifest = load_manifest(REPO / config.data.manifest)
+    assert manifest.identity_hash() == config.data.manifest_hash
+    assert manifest.vocab_hash == config.tokenizer.vocab_hash
+    # The public line is scored on the first 10,485,760 tokens of the validation shard.
+    assert config.eval.val_tokens == 10_485_760
+    # 20,000 steps of 32 sequences of 1,024 tokens fit in the first seven training shards.
+    tokens = config.train.total_steps * config.train.batch_size * config.model.context_length
+    assert tokens == 655_360_000
+    first_seven = sum((shard.size_bytes - 1024) // 2 for shard in manifest.split("train")[:7])
+    assert first_seven == 700_000_000
+
+
+def test_the_g1_pass_line_is_the_public_line_on_the_fineweb_validation_shard() -> None:
+    line = load_pass_line(REPO / "registry" / "pass_lines" / "g1.toml")
+    assert (line.gate, line.metric, line.threshold, line.direction) == (
+        "G1",
+        "val_loss",
+        3.28,
+        "<=",
+    )
+    assert line.val_split_checksum == load_manifest(FINEWEB_MANIFEST).val_split_checksum()
+    assert line.passes(3.28)
+    assert not line.passes(3.2801)

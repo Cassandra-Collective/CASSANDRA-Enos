@@ -1,0 +1,15 @@
+# The pass line of gate G1 (FR-EVL-05). Registered by the commit that added
+# this file, which must be part of the history of the commit G1 runs on.
+# Do not edit it after a G1 run has started: a changed line is a new line.
+
+gate = "G1"
+metric = "val_loss"
+threshold = 3.28
+direction = "<="
+
+# The validation split the line is measured on: the one validation shard of
+# data/fineweb10b-gpt2/manifest.toml, as `enos data info` prints it. The g1
+# config scores its first 10,485,760 tokens, which is the public definition.
+val_split_checksum = "fa459575af948d58f771a14db6d6d580a662d87e3eb5455ae6ebfa8e92ac0937"
+
+description = "GPT-2 Small line: mean cross-entropy per token of at most 3.28 on the first 10,485,760 tokens of the FineWeb validation shard, GPT-2 tokenizer. The target of the modded-nanogpt speedrun, which follows the GPT-2 Small reproduction in llm.c. A result from one seed is reported as single-seed (FR-EVL-08)."
