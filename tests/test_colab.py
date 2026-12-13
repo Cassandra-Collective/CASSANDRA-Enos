@@ -542,6 +542,37 @@ def test_a_notebook_with_a_store_hands_the_token_on_without_showing_it(notebook:
     assert 'STORE = "hf:cassandra-collective/enos-checkpoints"' in lines
 
 
+@pytest.mark.parametrize("notebook", [TURN, ACCEPTANCE, PROBE, TRIAL], ids=lambda path: path.name)
+def test_a_notebook_with_a_store_turns_off_the_upload_progress_lines(notebook: Path) -> None:
+    """Colab keeps a cell's last 5,000 lines; upload progress lines pushed out a turn's report.
+
+    Seen on 13 December 2026: in the rehearsal's first session every step line and
+    every validation line before step 1,500 was cut from the page.
+    """
+    lines = [line.strip() for line in code_lines(notebook)]
+    switch = 'os.environ["HF_HUB_DISABLE_PROGRESS_BARS"] = "1"'
+    assert switch in lines
+    assert lines.index(switch) < next(i for i, line in enumerate(lines) if line.startswith("!enos"))
+
+
+def test_the_variable_the_notebooks_set_silences_the_upload_progress_lines() -> None:
+    """The bars of the client's upload reporter obey the variable, in the pinned client."""
+    probe = (
+        "import contextlib, io\n"
+        "buffer = io.StringIO()\n"
+        "with contextlib.redirect_stderr(buffer):\n"
+        "    from huggingface_hub.utils._xet_progress_reporting import XetUploadProgressReporter\n"
+        "    reporter = XetUploadProgressReporter()\n"
+        "bars = (reporter.data_processing_bar, reporter.upload_bar)\n"
+        "print(*(bar.disable for bar in bars), len(buffer.getvalue()))\n"
+    )
+    env = {**os.environ, "HF_HUB_DISABLE_PROGRESS_BARS": "1"}
+    result = subprocess.run(
+        [sys.executable, "-c", probe], capture_output=True, text=True, env=env, check=True
+    )
+    assert result.stdout.split() == ["True", "True", "0"]
+
+
 def test_the_acceptance_notebook_can_try_the_store_before_anything_is_trained() -> None:
     cells = code_cells(ACCEPTANCE)
     check = next(cell for cell in cells if any("check-store" in line for line in cell))

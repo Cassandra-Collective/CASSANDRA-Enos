@@ -83,11 +83,13 @@ The first training shard and the validation shard are fetched from Hugging
 Face at the start, 200 MB each.
 
 **Colab keeps only the last 5,000 lines of a cell's output**, and the
-upload of a checkpoint prints thousands of progress lines. In session 1
-they pushed out every step and validation line before step 1,500. The
-lines are not lost: the segment's metrics file is in the store, at
-`runs/rehearse-seed0/metrics/segment-e<epoch>.jsonl`. Fetch it from the
-repository's page after the session.
+upload of a checkpoint printed thousands of progress lines. In session 1
+they pushed out every step and validation line before step 1,500. Since
+13 December 2026 the notebooks turn those lines off
+(`HF_HUB_DISABLE_PROGRESS_BARS`), so from session 2 the report should stay
+whole; that has not been seen on Colab yet. The lines are never lost: the
+segment's metrics file is in the store, at
+`runs/rehearse-seed0/metrics/segment-e<epoch>.jsonl`.
 
 ## What to send back
 

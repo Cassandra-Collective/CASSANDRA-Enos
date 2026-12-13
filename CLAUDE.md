@@ -723,8 +723,9 @@ count and 3.72 by the balance (77.96 after); training loss 4.02 at step
 18,700 between checkpoints, the probe's figure. The last checkpoint is in
 the store and the baton is free. The validation losses are only in the
 store's metrics file: Colab keeps the last 5,000 lines of a cell's output,
-and the checkpoint upload's progress lines filled them. Turning those
-lines off in the notebooks is owed before the next session.
+and the checkpoint upload's progress lines filled them. The notebooks turn
+those lines off since that night (`HF_HUB_DISABLE_PROGRESS_BARS`, set in
+Python, not with `%env`); not yet seen on Colab.
 
 **The Colab CLI got an L4 on 13 December 2026** when the browser did not:
 four browser requests that day each gave a T4, one CLI request timed out

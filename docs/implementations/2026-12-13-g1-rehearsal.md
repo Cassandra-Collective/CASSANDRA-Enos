@@ -165,9 +165,21 @@ What was not seen: Colab cut the cell's output to its last 5,000 lines,
 and the upload's progress lines filled them, so every step line before
 step 1,500 and all four validation losses are gone from the page. They
 are in the store, in the segment's metrics file, which an AI session
-cannot read. The notebooks need the upload's progress lines turned off;
-that is a change to the notebooks, not to `src/`, so it does not touch the
-rehearsal's pinned commit.
+cannot read.
+
+**Fixed the same night, in the notebooks only.** The four notebooks that
+use the store now set `HF_HUB_DISABLE_PROGRESS_BARS=1` in Python before
+their first `enos` command. The upload reporter of the pinned
+`huggingface_hub` (2.5.0) builds its bars with the library's own `tqdm`,
+which turns a bar off when that variable is set: built with it on a CPU,
+both bars were disabled and printed nothing; built without it, they
+printed. The setting is Python and not `%env`, because `%env` prints what
+it sets and the notebooks' test allows one `%env` line, the store's. A
+notebook's cells run whatever commit it checks out, and nothing under
+`src/` changed, so the rehearsal's pinned commit stays valid. Two tests
+cover it: `tests/test_colab.py::test_a_notebook_with_a_store_turns_off_the_upload_progress_lines`
+and `::test_the_variable_the_notebooks_set_silences_the_upload_progress_lines`.
+Not yet seen on Colab.
 
 ## Related Docs
 
