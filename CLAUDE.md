@@ -209,6 +209,10 @@ The job is to make them runnable and to say exactly how to run them.
 | The Colab MCP server | Not used. The owner looked at Google's `googlecolab/colab-mcp` on 13 December 2026 and chose to keep driving Colab through the browser. It could not make a card connect, and it would run code in the runtime that holds `HF_TOKEN` |
 | Dataset downloads for G1's preparation | The validation shard and the first training shard, 200 MB each, to a folder beside the repository on the owner's laptop. Allowed by the owner on 13 December 2026, from three options. Nothing else was downloaded |
 | G1's length | 20,000 steps of 32 sequences: 655,360,000 tokens. Decided by the owner on 13 December 2026, from three options; the engineer had recommended asking the doctoral teammate or the expert first. The owner was told that it is about 9.8 L4-hours plain or 5.3 with `torch.compile` (estimates) against the roadmap's 3 to 6, and that public records with a similar recipe used 1.6 to 3.3 billion tokens at a batch of 512. The engineer's note, written afterwards: only the plain figure applies while a compiled gate segment is refused, and it leaves out 40 validations of 10,485,760 tokens each, so a G1 run is 27 units or more |
+| A rehearsal of G1 before G1 | Train the real G1 model on the real FineWeb data under a config that names no gate, `rehearse`, which the gate-run guard does not hold. The first session is about one hour. It is not G1: its result is never a gate result, a pass line cannot judge it, and G1 trains again from nothing. Decided by the owner on 13 December 2026, from three options (the others: build the pass rule and run the acceptance test first; drop the acceptance requirement of FR-RLY-18, which the engineer advised against). **Built** on the branch `g1-rehearsal`; see `docs/implementations/2026-12-13-g1-rehearsal.md` and the run sheet `docs/G1_REHEARSAL.md` |
+| Optimizer and schedule values of the first real run | The schema's defaults, as a first try, for the rehearsal only. Decided by the owner on 13 December 2026, from three options (the others: ask the doctoral teammate or the expert first; nanochat's rule of a quarter of each rate for a batch one sixteenth of its reference). `configs/g1.toml` stays provisional: its values are accepted after the rehearsal has been seen |
+| The trial of deterministic mode is dropped | Decided by the owner on 13 December 2026, from three options (the others: postpone it; keep it next). This withdraws the order of 6 December 2026 that put the trial before the pass rule. The pass rule is built as the trial's run sheet says for the case without deterministic mode: exact checks of the state and of the fixed-batch loss at each hand-over, and a measured bound for the first steps after a resume. The trial's code and notebook stay in the repository, unused |
+| The Colab CLI | Google's `google-colab-cli` may be used to ask for a runtime. The owner asked for it on 13 December 2026 after a fourth browser request gave a T4, signed it in themself, and allowed up to six requests ten minutes apart. It runs on the owner's Windows laptop, which the tool does not support. The Colab MCP server stays unused |
 
 ## Where the work stands
 
@@ -698,6 +702,38 @@ config is still provisional:** its optimizer and schedule values are the
 schema's defaults and wait for the owner, as does how often G1 validates.
 The owner accepted the wording added to FR-DAT-06.
 
+**A rehearsal of G1 is built on the branch `g1-rehearsal`,** by the owner's
+decisions of 13 December 2026; see
+`docs/implementations/2026-12-13-g1-rehearsal.md`. The run sheet is
+`docs/G1_REHEARSAL.md`. `configs/rehearse.toml` is G1's config without the
+gate and with the schema's default optimizer values; a test keeps its hash
+equal to G1's. On a CPU, with a batch of two sequences, it trained six
+steps on the real FineWeb shards in two segments: the loss fell from 10.82
+to 8.16 and the second segment resumed from the first one's checkpoint. It
+has not run on a GPU. **The trial of deterministic mode is dropped,** and
+the acceptance pass rule is next after the rehearsal's first session.
+
+**The Colab CLI got an L4 on 13 December 2026** when the browser did not:
+four browser requests that day each gave a T4, one CLI request timed out
+with no card, and one, at 19:13 UTC, connected an L4 in about seven
+minutes. Nothing was run on that L4. Seen once each that day:
+
+- A CLI request that gets no card gets no T4 either, so a miss costs
+  nothing and there is nothing to delete.
+- `colab url` did not attach a browser notebook to the CLI's runtime: the
+  notebook started a CPU runtime of its own. So a runtime from the CLI
+  has no way to Colab's notebook secrets, and `HF_TOKEN` cannot reach it
+  the way the notebooks pass it. How a run on a CLI runtime gets the
+  store's token is not settled. No AI session may handle the token.
+- Install the CLI from the owner's own terminal. Installed from inside
+  the desktop app it lands in the app's private copy of `AppData`, and
+  the owner's shell then fails with "failed to canonicalize script path".
+  Run `colab` commands through the app's Terminal panel, which uses the
+  owner's sign-in.
+- The owner's PowerShell does not run script files, and that setting is
+  the owner's. A loop goes in a Python file run with the project's
+  `.venv` Python.
+
 Still to ask the owner, when it starts to block:
 
 - Whether G0 is closed, now that the L4, the G4 and the A100 have each
@@ -887,11 +923,12 @@ change the pin, edit both groups in `pyproject.toml`, run `uv lock`, and update
 
 ```
 docs/                 ROADMAP, SRS, diagrams, TRACEABILITY, G0_PROBE, G0_BENCHMARK, RELAY_TURN,
-                      RELAY_ACCEPTANCE, CHECKPOINT_STORE, REPEAT_TRIAL
+                      RELAY_ACCEPTANCE, CHECKPOINT_STORE, REPEAT_TRIAL, G1_REHEARSAL
 docs/implementations/ one document per reviewed piece of work, and its template
 docs/status/          dated snapshots of where the work stood, one file a day
 configs/              named configs: tiny (tests), bench (the benchmark), accept (the relay
-                      acceptance test), g1, g2, enos (provisional)
+                      acceptance test), rehearse (G1's config without the gate), g1, g2,
+                      enos (provisional)
 notebooks/            g0_probe, g0_benchmark, relay_turn, relay_acceptance, repeat_trial;
                       committed without outputs
 registry/             benchmark_log.jsonl, the shared benchmark log; card_availability.md,

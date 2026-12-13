@@ -1,5 +1,11 @@
 # Running the trial of deterministic mode
 
+**The trial was dropped by the owner on 13 December 2026**, before either L4
+session ran. Only its smoke run on two T4s exists. The acceptance test is
+built without it: exact checks at each hand-over, and a measured bound for
+the first steps after a resume. This sheet is kept as the record of what
+the trial would have run.
+
 The trial is not a gate and not a training run. It asks one question before
 the relay acceptance test is rebuilt: **can a run on a GPU repeat bit for
 bit?** On one machine, after a resume in a new process, and on another machine
