@@ -221,6 +221,13 @@ The job is to make them runnable and to say exactly how to run them.
 | RL design: the budget | Set only after two measurements: how fast the flagship writes on an L4, as a cell of the probe once the inference engine exists, and the success rates at the rehearsal. Decided by the owner on 12 December 2026, from two options |
 | SRS wording of 12 December 2026, accepted | The owner accepted all of it as drafted on 12 December 2026, after the reinforcement-learning stage was designed: FR-DAT-11, FR-FTN-02, 03, 12 and 15 to 23, FR-TUL-01 to 09, FR-THK-01 to 09, FR-RLS-01 to 19, FR-REP-06, and the rows and open issues that follow from them. From three options (the others: to read the SRS first, which the engineer had recommended; all except the reinforcement-learning stage). Values marked "(proposed)" stay defaults, and OI-12, OI-13, OI-15 and OI-17 to OI-20 stay open |
 | Two requirements changed after that acceptance | By the owner's decisions of the same day, 12 December 2026: FR-RLS-16, where the penalty is taken from the reward, and FR-RLS-18, where the labels for helpfulness are hybrid. See the rows "RL design: the update" and "RL design: labels for helpfulness" |
+| Compute stays on Colab | Decided by the owner on 13 December 2026, after three more requests for an L4 gave none and after a comparison of rented cards and academic programmes at that day's prices. No other provider is used for the project's runs. The two free academic routes found that day stay open as a side option for the doctoral teammate to apply for, which changes no project work: Google Cloud research credits, and the MareNostrum 5 call, whose last listed cut-off was 20 December 2026 (the owner's answer, from three options). What was found: Colab's capacity is short on every plan, by Google's own pinned notice of 2 December 2026 ("access is not guaranteed on any tier"), and Pro and Pro+ accounts report the same downgrades; whether Pro+ raises the chance of an L4 is not known. The purchase order is unchanged |
+| G1's data | The token shards of the Hugging Face dataset `kjj0/fineweb10B-gpt2` at one fixed revision: the token stream every public record behind the 3.28 line reads. The raw FineWeb sample they were made from was replaced on 31 January 2025, so tokenising it again gives other tokens. Decided by the owner on 13 December 2026, from three options. **Built** on the branch `g1-preparation`; see `docs/implementations/2026-12-13-g1-data-path.md` |
+| G1's validation split and pass line | The first 10,485,760 tokens of the one validation shard, the public definition; at most 3.28, registered in `registry/pass_lines/g1.toml`. The split follows from the data the owner chose; the pass line was already in the SRS |
+| SRS wording of G1's data path | The owner accepted the sentences added to FR-DAT-06 as drafted, on 13 December 2026, from three options: a shard published as token ids is verified, refused under another tokenizer and stored unchanged, and a sample is decoded and encoded again before first use |
+| The Colab MCP server | Not used. The owner looked at Google's `googlecolab/colab-mcp` on 13 December 2026 and chose to keep driving Colab through the browser. It could not make a card connect, and it would run code in the runtime that holds `HF_TOKEN` |
+| Dataset downloads for G1's preparation | The validation shard and the first training shard, 200 MB each, to a folder beside the repository on the owner's laptop. Allowed by the owner on 13 December 2026, from three options. Nothing else was downloaded |
+| G1's length | 20,000 steps of 32 sequences: 655,360,000 tokens. Decided by the owner on 13 December 2026, from three options; the engineer had recommended asking the doctoral teammate or the expert first. The owner was told that it is about 9.8 L4-hours plain or 5.3 with `torch.compile` (estimates) against the roadmap's 3 to 6, and that public records with a similar recipe used 1.6 to 3.3 billion tokens at a batch of 512. The engineer's note, written afterwards: only the plain figure applies while a compiled gate segment is refused, and it leaves out 40 validations of 10,485,760 tokens each, so a G1 run is 27 units or more |
 
 ## Where the work stands
 
@@ -656,6 +663,33 @@ The owner judged it a busy hour across Colab and chose to try again
 later. The rows are in `registry/card_availability.md`. The balance was
 83.74 units, and the trial's results file holds the smoke run only.
 
+**They could not start on 13 December 2026 either.** Three requests for
+an L4 went out from 11:47 to 12:02 UTC, two from the app's browser pane
+and one from the owner's Chrome. None gave an L4. Two ended in a T4, the
+second with Colab's notice that the selected type was not available, and
+each was deleted within minutes; one was not seen to land, because the
+pane was closed while it allocated, and *Manage sessions* showed nothing
+from it afterwards. Nothing ran. Seen once each that day:
+
+- **The notebook file names no card.** Its metadata says only
+  `"accelerator": "GPU"`, and a freshly loaded notebook showed the T4 as
+  its runtime type. A reload emptied the settings cell. Whether a reload
+  also drops the chosen card is not known: after the reload of 11:49 UTC
+  a T4 connected, and the dialog still showed the L4 afterwards. Check
+  the card and the settings cell after every load, and do not reload
+  while a request allocates.
+- The settings cell is filled fastest with *Edit → Find and replace*,
+  one value at a time; the cell's editor closes quotes by itself.
+- The Resources panel showed 82.2 units at 11:50 UTC. The last reading
+  on record was 83.74 on 6 December; nothing on record accounts for the
+  difference of about 1.5.
+- Every miss on record was asked between 10:41 and 12:43 UTC, on 6 and
+  13 December. The two L4s that connected were asked at 16:55 and
+  21:40 UTC on 5 December. That is few samples and no rule.
+
+A dated snapshot of where everything stood that day is
+`docs/status/2026-12-13-status.md`.
+
 **After the results file comes back**, three things are owed, and none can
 be written before: the G0 report (measured memory against the estimate at
 every point, the largest micro-batch for each depth, context and card,
@@ -708,6 +742,19 @@ Notes for whoever builds the chat stage, from that brief:
 - Changes under `src/` for the chat stage void the relay's acceptance
   record, like any others. They can land freely before the real acceptance
   test; after it the test is owed again before the next gate run.
+
+**G1's data path is built on the branch `g1-preparation`,** by the owner's
+decisions of 13 December 2026; see
+`docs/implementations/2026-12-13-g1-data-path.md`. A manifest may now hold
+shards that are already token ids; the FineWeb manifest names all 104
+public shards with their checksums; `configs/g1.toml` reads it; and G1's
+pass line is registered. It ran on a CPU only. Two real shards were fetched
+to the owner's laptop and matched their checksums, and every whole document
+in them re-encodes to the same ids with our GPT-2 tokenizer. No loss has
+been computed on FineWeb, and nothing of it has run on Colab. **The g1
+config is still provisional:** its optimizer and schedule values are the
+schema's defaults and wait for the owner, as does how often G1 validates.
+The owner accepted the wording added to FR-DAT-06.
 
 Still to ask the owner, when it starts to block:
 
@@ -774,6 +821,28 @@ Still to ask the owner, when it starts to block:
   Still not seen: whether the stop button stops a segment cleanly.
 
 Notes for whoever builds it:
+
+- A dataset is text, which the pipeline tokenises, or token ids that
+  somebody published (`format = "token-bin"`). After the local cache the
+  two are the same kind of file: add nothing downstream that asks which.
+  A manifest of token ids names its vocabulary, and that is part of its
+  hash; a text manifest's hash must stay as it is, or every config hash
+  moves.
+- `data/fineweb10b-gpt2/manifest.toml` is written by
+  `tools/make_fineweb_manifest.py` from the host's listing. Do not edit it
+  by hand: a test renders it again and compares. It lists all 104 shards;
+  a run fetches only those its cursor reaches.
+- A pass line's file must not change once its gate has run. It is
+  registered by the commit that last touched it.
+- The secret scan reads commits, not the working tree. `scripts/check.sh`
+  before a commit says nothing about what is about to be committed: run
+  `scripts/secret_scan.sh --staged` first, or the check again afterwards.
+  CI scans every branch on the remote, so a finding on one branch fails
+  every open pull request, and it stays until the commit that holds it is
+  rewritten. The scanner's general rule fires on "token" or "key"
+  followed, a few words on, by a separator and a name in backticks: on
+  13 December 2026 it took a dataset's name for a key, in a commit that
+  had passed the check while still uncommitted.
 
 - PyTorch's deterministic switch belongs to the whole process. Only the
   trial's child processes turn it on, through `Trainer(deterministic=True)`.
@@ -878,14 +947,17 @@ change the pin, edit both groups in `pyproject.toml`, run `uv lock`, and update
 docs/                 ROADMAP, SRS, diagrams, TRACEABILITY, G0_PROBE, G0_BENCHMARK, RELAY_TURN,
                       RELAY_ACCEPTANCE, CHECKPOINT_STORE, REPEAT_TRIAL
 docs/implementations/ one document per reviewed piece of work, and its template
+docs/status/          dated snapshots of where the work stood, one file a day
 configs/              named configs: tiny (tests), bench (the benchmark), accept (the relay
                       acceptance test), g1, g2, enos (provisional)
 notebooks/            g0_probe, g0_benchmark, relay_turn, relay_acceptance, repeat_trial;
                       committed without outputs
 registry/             benchmark_log.jsonl, the shared benchmark log; card_availability.md,
                       which cards Colab connected and when; relay_acceptance/,
-                      the acceptance records the gate-run guard reads
+                      the acceptance records the gate-run guard reads; pass_lines/,
+                      one registered pass line for each prepared gate
 data/synthetic-english/  the small generated corpus that tests train on
+data/fineweb10b-gpt2/  the manifest of the FineWeb token shards of G1 and G2; no shard is kept here
 src/cassandra_enos/
   config.py           schema, TOML loading, canonical hash
   tokenizer/          interface, GPT-2 loader with vendored vocabulary, byte tokenizer
@@ -912,7 +984,8 @@ src/cassandra_enos/
   device.py, provenance.py, clock.py, metrics.py, cli.py
 tests/                CPU tests, one file per module; fake_hub.py stands in for
                       Hugging Face
-tools/                make_synthetic_corpus.py, colab_install.py
+tools/                make_synthetic_corpus.py, colab_install.py, make_fineweb_manifest.py,
+                      check_token_shards.py
 scripts/              check.sh, secret_scan.sh
 .github/workflows/    CI
 ```

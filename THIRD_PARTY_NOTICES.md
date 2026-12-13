@@ -59,6 +59,7 @@ from them.
 | Project | Used for |
 | --- | --- |
 | [modded-nanogpt](https://github.com/KellerJordan/modded-nanogpt) | The public speedrun recipes and the records behind gates G1 and G2 |
+| [llm.c](https://github.com/karpathy/llm.c) | The layout of its token shard files, written by `dev/data/fineweb.py`: a header of 256 32-bit integers, then the token ids as 16-bit integers. The FineWeb shards of gates G1 and G2 are in that layout. The reader in `src/cassandra_enos/data/shards.py` was written for this repository |
 | [nanochat](https://github.com/karpathy/nanochat) | The depth-based sizing idea, the record behind gate G3, the reference chat pipeline |
 | Muon (Jordan et al., 2024) | The optimizer's published description, including the coefficients of its Newton-Schulz iteration. The implementation in `src/cassandra_enos/optim/muon.py` was written for this repository |
 
@@ -71,7 +72,7 @@ manifest without a licence is refused by the data pipeline.
 | --- | --- | --- | --- |
 | Synthetic English corpus, `data/synthetic-english` | CPU tests and the benchmark | Apache-2.0. Generated for this repository by `tools/make_synthetic_corpus.py` | 1 December 2026 |
 | GPT-2 tokenizer vocabulary | Gates G1 and G2 | Modified MIT License, see above | 1 December 2026 |
-| FineWeb | Gates G1 and G2: training and validation text | Not yet recorded. Not downloaded or used | |
+| FineWeb, as GPT-2 token ids: the Hugging Face dataset `kjj0/fineweb10B-gpt2` at revision `889765ea1f903759787add96995d81171b632d0c`, named shard by shard in `data/fineweb10b-gpt2/manifest.toml` | Gates G1 and G2: training and validation tokens | The shards: MIT, by the dataset's card. The source text is the dataset `HuggingFaceFW/fineweb`, under the Open Data Commons Attribution License (ODC-By) 1.0, and its use is also subject to the CommonCrawl Terms of Use. No shard is kept in this repository | 13 December 2026 |
 | ClimbMix | Candidate corpus for the Enos pretraining run | Not yet recorded. Not downloaded or used | |
 
 ## Software dependencies

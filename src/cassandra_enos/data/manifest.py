@@ -4,6 +4,10 @@ A manifest is a TOML file. It records, for each shard, its split, where to
 fetch it and its SHA-256 (FR-DAT-05). It also records the dataset's language,
 which must be English (FR-DAT-10), and its licence, which must be written
 down before the dataset is used (NFR-11).
+
+A dataset's shards are either text, which the pipeline tokenises, or token
+ids that somebody else produced. The second kind names the vocabulary its
+ids belong to, so that it can only be read with that tokenizer.
 """
 
 import hashlib
@@ -14,7 +18,12 @@ from pathlib import Path
 from typing import Any
 
 SPLITS = ("train", "val")
-FORMATS = ("jsonl",)
+# "jsonl": text, one JSON object per line with a "text" field.
+# "token-bin": token ids, in the layout of the public speedrun shards. See
+# ``shards.rewrap_token_bin``.
+JSONL = "jsonl"
+TOKEN_BIN = "token-bin"
+FORMATS = (JSONL, TOKEN_BIN)
 
 
 class ManifestError(ValueError):
@@ -36,12 +45,14 @@ class Manifest:
     name: str
     language: str
     licence: str
-    # How documents are stored in a raw shard. "jsonl": one JSON object per
-    # line with a "text" field.
+    # How a raw shard is stored: one of FORMATS.
     format: str
     shards: tuple[ShardEntry, ...]
     # Folder that relative shard paths are resolved against.
     base_dir: Path
+    # For shards that are already token ids: the hash of the vocabulary the
+    # ids belong to (FR-DAT-04). Empty for text.
+    vocab_hash: str = ""
 
     def split(self, split: str) -> tuple[ShardEntry, ...]:
         if split not in SPLITS:
@@ -53,13 +64,16 @@ class Manifest:
 
         This is the value a config records as ``data.manifest_hash``. Shard
         names and URLs are left out, so moving a dataset to another host does
-        not change it.
+        not change it. For shards of token ids it also covers the vocabulary
+        they belong to; a text dataset's hash has no such entry.
         """
-        identity = {
+        identity: dict[str, Any] = {
             "format": self.format,
             "language": self.language,
             "shards": [[shard.split, shard.sha256] for shard in self.shards],
         }
+        if self.vocab_hash:
+            identity["vocab_hash"] = self.vocab_hash
         canonical = json.dumps(identity, sort_keys=True, separators=(",", ":"))
         return hashlib.sha256(canonical.encode("ascii")).hexdigest()
 
@@ -83,7 +97,7 @@ def _is_sha256(value: Any) -> bool:
 
 
 def parse_manifest(data: dict[str, Any], base_dir: Path) -> Manifest:
-    known = {"name", "description", "language", "licence", "format", "shards"}
+    known = {"name", "description", "language", "licence", "format", "vocab_hash", "shards"}
     unknown = sorted(set(data) - known)
     _require(not unknown, f"unknown manifest field(s): {', '.join(unknown)}")
     for key in ("name", "language", "licence", "format"):
@@ -94,6 +108,17 @@ def parse_manifest(data: dict[str, Any], base_dir: Path) -> Manifest:
         "must be English (FR-DAT-10)",
     )
     _require(data["format"] in FORMATS, f"unknown shard format {data['format']!r}")
+    vocab_hash = data.get("vocab_hash", "")
+    if data["format"] == TOKEN_BIN:
+        _require(
+            _is_sha256(vocab_hash),
+            "a dataset of token ids must name its vocabulary: vocab_hash, a lowercase sha256",
+        )
+    else:
+        _require(
+            "vocab_hash" not in data,
+            "vocab_hash is for a dataset of token ids; a text dataset is tokenised here",
+        )
 
     raw_shards = data.get("shards")
     _require(isinstance(raw_shards, list) and bool(raw_shards), "manifest needs [[shards]]")
@@ -135,6 +160,7 @@ def parse_manifest(data: dict[str, Any], base_dir: Path) -> Manifest:
         format=data["format"],
         shards=tuple(shards),
         base_dir=base_dir,
+        vocab_hash=vocab_hash,
     )
 
 
