@@ -58,6 +58,12 @@ that added the config.
 1.25`: a few minutes of install and fetch, an hour of training, then the
 last checkpoint and the release. Write the clock time down when you start.
 
+## Sessions
+
+| Session | Date and hours (UTC) | Card | Steps | Hours by the run | Units | Notes |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | 13 December 2026, about 21:29 to 22:41 connected | L4 | 0 to 1,645 | 1.02 | 2.79 by the run's count; 3.72 by the balance (81.68 before, 77.96 after) | Stopped on its time budget, last checkpoint in the store, baton free. See the implementation document |
+
 ## What to expect, as estimates
 
 From the shape probe's measurement of this model on an L4 at micro-batch 8
@@ -75,6 +81,13 @@ From the shape probe's measurement of this model on an L4 at micro-batch 8
 
 The first training shard and the validation shard are fetched from Hugging
 Face at the start, 200 MB each.
+
+**Colab keeps only the last 5,000 lines of a cell's output**, and the
+upload of a checkpoint prints thousands of progress lines. In session 1
+they pushed out every step and validation line before step 1,500. The
+lines are not lost: the segment's metrics file is in the store, at
+`runs/rehearse-seed0/metrics/segment-e<epoch>.jsonl`. Fetch it from the
+repository's page after the session.
 
 ## What to send back
 

@@ -715,6 +715,17 @@ to 8.16 and the second segment resumed from the first one's checkpoint. It
 has not run on a GPU. **The trial of deterministic mode is dropped,** and
 the acceptance pass rule is next after the rehearsal's first session.
 
+**The rehearsal's first session ran on 13 December 2026,** on an L4 the
+owner connected in their own browser, from about 21:29 to 22:41 UTC.
+Measured once: steps 0 to 1,645 in 1.02 hours, 2.79 units by the run's
+count and 3.72 by the balance (77.96 after); training loss 4.02 at step
+1,600; 13.23 GiB peak; 14,768 tokens a second over the segment and about
+18,700 between checkpoints, the probe's figure. The last checkpoint is in
+the store and the baton is free. The validation losses are only in the
+store's metrics file: Colab keeps the last 5,000 lines of a cell's output,
+and the checkpoint upload's progress lines filled them. Turning those
+lines off in the notebooks is owed before the next session.
+
 **The Colab CLI got an L4 on 13 December 2026** when the browser did not:
 four browser requests that day each gave a T4, one CLI request timed out
 with no card, and one, at 19:13 UTC, connected an L4 in about seven

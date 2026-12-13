@@ -135,6 +135,40 @@ All on a Windows laptop, CPU only, Python 3.12, PyTorch 2.10.0+cpu, on
 - That a resumed run equals an uninterrupted one.
 - Whether the default optimizer values train this model well.
 
+## The first session on Colab
+
+13 December 2026, from about 21:29 to 22:41 UTC, on an NVIDIA L4 the owner
+connected from the turn notebook in their own browser, at commit
+`2296906`. The owner pressed *Run all* and ended the runtime; an AI session
+filled the settings cell, checked the card and read the output. Measured
+once each:
+
+- The install built the project's Python 3.12 environment on a runtime of
+  Python 3.13.18 in under a minute: 49 packages prepared in 46 seconds,
+  PyTorch 2.10.0+cu128.
+- The segment trained steps 0 to 1,645 of 20,000 in 1.02 hours by its own
+  clock, stopped on its time budget, put its last checkpoint at step 1,645
+  in the store, and freed the baton. 2.79 units by its own count; the
+  balance went from 81.68 to 77.96, 3.72 units, with the install and the
+  minutes before and after.
+- Training loss 4.3390 at step 1,550 and 4.0247 at step 1,600. Peak memory
+  13.23 GiB, the figure the probe measured for this shape.
+- Speed: 14,768 tokens a second over the segment. The step line just after
+  the checkpoint of step 1,500 shows 4,820, and the next one 18,738, which
+  is the probe's figure for this shape (18,619). So training ran at the
+  probe's speed, and checkpoints and validation took the rest.
+- A checkpoint was about 3.0 GB to upload, at 47 to 64 MB a second by the
+  client's own progress lines. The store held 8.4 GiB before its history
+  was squashed after the turn.
+
+What was not seen: Colab cut the cell's output to its last 5,000 lines,
+and the upload's progress lines filled them, so every step line before
+step 1,500 and all four validation losses are gone from the page. They
+are in the store, in the segment's metrics file, which an AI session
+cannot read. The notebooks need the upload's progress lines turned off;
+that is a change to the notebooks, not to `src/`, so it does not touch the
+rehearsal's pinned commit.
+
 ## Related Docs
 
 - `docs/G1_REHEARSAL.md`: the run sheet.
