@@ -746,6 +746,15 @@ Notes for whoever builds it:
   a run fetches only those its cursor reaches.
 - A pass line's file must not change once its gate has run. It is
   registered by the commit that last touched it.
+- The secret scan reads commits, not the working tree. `scripts/check.sh`
+  before a commit says nothing about what is about to be committed: run
+  `scripts/secret_scan.sh --staged` first, or the check again afterwards.
+  CI scans every branch on the remote, so a finding on one branch fails
+  every open pull request, and it stays until the commit that holds it is
+  rewritten. The scanner's general rule fires on "token" or "key"
+  followed, a few words on, by a separator and a name in backticks: on
+  13 December 2026 it took a dataset's name for a key, in a commit that
+  had passed the check while still uncommitted.
 
 - PyTorch's deterministic switch belongs to the whole process. Only the
   trial's child processes turn it on, through `Trainer(deterministic=True)`.
