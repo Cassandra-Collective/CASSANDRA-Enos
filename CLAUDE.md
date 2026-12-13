@@ -637,6 +637,33 @@ The owner judged it a busy hour across Colab and chose to try again
 later. The rows are in `registry/card_availability.md`. The balance was
 83.74 units, and the trial's results file holds the smoke run only.
 
+**They could not start on 13 December 2026 either.** Three requests for
+an L4 went out from 11:47 to 12:02 UTC, two from the app's browser pane
+and one from the owner's Chrome. None gave an L4. Two ended in a T4, the
+second with Colab's notice that the selected type was not available, and
+each was deleted within minutes; one was not seen to land, because the
+pane was closed while it allocated, and *Manage sessions* showed nothing
+from it afterwards. Nothing ran. Seen once each that day:
+
+- **The notebook file names no card.** Its metadata says only
+  `"accelerator": "GPU"`, and a freshly loaded notebook showed the T4 as
+  its runtime type. A reload emptied the settings cell. Whether a reload
+  also drops the chosen card is not known: after the reload of 11:49 UTC
+  a T4 connected, and the dialog still showed the L4 afterwards. Check
+  the card and the settings cell after every load, and do not reload
+  while a request allocates.
+- The settings cell is filled fastest with *Edit → Find and replace*,
+  one value at a time; the cell's editor closes quotes by itself.
+- The Resources panel showed 82.2 units at 11:50 UTC. The last reading
+  on record was 83.74 on 6 December; nothing on record accounts for the
+  difference of about 1.5.
+- Every miss on record was asked between 10:41 and 12:43 UTC, on 6 and
+  13 December. The two L4s that connected were asked at 16:55 and
+  21:40 UTC on 5 December. That is few samples and no rule.
+
+A dated snapshot of where everything stood that day is
+`docs/status/2026-12-13-status.md`.
+
 **After the results file comes back**, three things are owed, and none can
 be written before: the G0 report (measured memory against the estimate at
 every point, the largest micro-batch for each depth, context and card,
@@ -817,6 +844,7 @@ change the pin, edit both groups in `pyproject.toml`, run `uv lock`, and update
 docs/                 ROADMAP, SRS, diagrams, TRACEABILITY, G0_PROBE, G0_BENCHMARK, RELAY_TURN,
                       RELAY_ACCEPTANCE, CHECKPOINT_STORE, REPEAT_TRIAL
 docs/implementations/ one document per reviewed piece of work, and its template
+docs/status/          dated snapshots of where the work stood, one file a day
 configs/              named configs: tiny (tests), bench (the benchmark), accept (the relay
                       acceptance test), g1, g2, enos (provisional)
 notebooks/            g0_probe, g0_benchmark, relay_turn, relay_acceptance, repeat_trial;

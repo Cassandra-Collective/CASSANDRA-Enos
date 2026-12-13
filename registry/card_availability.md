@@ -27,3 +27,6 @@ Every line is what was seen once.
 | 2026-12-06 | 12:06 | L4 | T4 | about 7.5 | Deleted at once |
 | 2026-12-06 | 12:18 | A100 | T4 | about 13 | Asked for by the owner's idea, that a higher card falls back to an L4. It fell back to a T4. Deleted at once |
 | 2026-12-06 | 12:33 | L4 | T4 | about 9.5 | The last try. Then the owner stopped, at a busy hour. Ended with *Disconnect and delete runtime*: the trash in *Manage sessions* gave the "tunnelEndpoint" error again |
+| 2026-12-13 | 11:47 | L4 | T4 | about 3 | In the app's browser pane. The page was reloaded while the request was allocating, and a freshly loaded notebook asks for a T4, so whether this was Colab's fallback is not known. No notice was seen. Deleted at about 11:52 |
+| 2026-12-13 | 11:54 | L4 | not seen | — | In the app's browser pane, which was closed while the request was allocating. *Manage sessions* showed no session at about 12:00 and at 12:10 |
+| 2026-12-13 | 12:02 | L4 | T4 | 5 to 7 | In the owner's Chrome. "The selected GPU type is not available. You are now connected to a T4 GPU", shown in Turkish. Colab rewrote the runtime type to T4. Deleted at 12:10 with *Disconnect and delete runtime* |

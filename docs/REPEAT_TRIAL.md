@@ -123,7 +123,7 @@ What it is for:
 | --- | --- | --- | --- |
 | 0 | The trial's code is on `main`, and its commit hash is written down | — | 0 |
 | 1 | Smoke run on a T4: part 1, then part 2 on a new runtime. **Done on 6 December 2026** | 10.9 and 7.7 minutes in the command, about 15 and 11 connected | 0.50 by the balance, at about 1.32 an hour |
-| 2 | Part 1 on an L4. **Not run:** on 6 December 2026, from 10:41 to 12:43 UTC, eight requests (seven for an L4, one for an A100) each came back as a T4; see `registry/card_availability.md` | about 15 minutes with the install (estimate) | about 0.7 (estimate, at 2.73 an hour) |
+| 2 | Part 1 on an L4. **Not run:** on 6 December 2026, from 10:41 to 12:43 UTC, eight requests (seven for an L4, one for an A100) each came back as a T4, and on 13 December 2026, from 11:47 to 12:02 UTC, three more gave no L4; see `registry/card_availability.md` | about 15 minutes with the install (estimate) | about 0.7 (estimate, at 2.73 an hour) |
 | 3 | Part 2 on an L4, a new runtime | about 12 minutes with the install (estimate) | about 0.6 (estimate) |
 | 4 | Send the results file and the balances back | — | 0 |
 
@@ -136,7 +136,10 @@ command. What it did not reach it runs when the same cell is run again.
 1. Open `notebooks/repeat_trial.ipynb` in Colab from `main`. **Never use
    *Save in GitHub*.**
 2. *Runtime → Change runtime type*: the T4 for step 1, the L4 for steps 2
-   and 3.
+   and 3. The notebook file names no card, and a freshly loaded notebook
+   showed the T4: choose the card after each load. Do not reload the
+   page while a request allocates: the settings cell is emptied, and
+   whether the chosen card survives is not known (13 December 2026).
 3. Connect, and read the Resources panel before anything runs: the GPU's
    memory (15 GB for a T4, 22.5 GB for an L4) and the usage rate. Write down
    the balance.
