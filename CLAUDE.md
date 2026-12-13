@@ -707,7 +707,9 @@ decisions of 13 December 2026; see
 `docs/implementations/2026-12-13-g1-rehearsal.md`. The run sheet is
 `docs/G1_REHEARSAL.md`. `configs/rehearse.toml` is G1's config without the
 gate and with the schema's default optimizer values; a test keeps its hash
-equal to G1's. On a CPU, with a batch of two sequences, it trained six
+equal to G1's. Every session of the rehearsal checks out one commit,
+`2296906a3f75481ebef2614f1f82febf1d519a40`, because the resume check refuses a segment
+once the code under `src/` has moved (FR-RLY-09). On a CPU, with a batch of two sequences, it trained six
 steps on the real FineWeb shards in two segments: the loss fell from 10.82
 to 8.16 and the second segment resumed from the first one's checkpoint. It
 has not run on a GPU. **The trial of deterministic mode is dropped,** and
@@ -720,11 +722,15 @@ minutes. Nothing was run on that L4. Seen once each that day:
 
 - A CLI request that gets no card gets no T4 either, so a miss costs
   nothing and there is nothing to delete.
-- `colab url` did not attach a browser notebook to the CLI's runtime: the
-  notebook started a CPU runtime of its own. So a runtime from the CLI
-  has no way to Colab's notebook secrets, and `HF_TOKEN` cannot reach it
-  the way the notebooks pass it. How a run on a CLI runtime gets the
-  store's token is not settled. No AI session may handle the token.
+- Whether a browser notebook can be attached to the CLI's runtime is not
+  known. `colab url` prints a link for it. The AI session opened that link
+  through its browser tool, which percent-encoded the part after the `#`
+  that the CLI says must stay as it is, and the notebook started a CPU
+  runtime of its own. The link opened by `colab url --open` in the owner's
+  own browser was not tried. Until it is, a runtime from the CLI has no
+  shown way to Colab's notebook secrets, and how a run on one gets the
+  store's token is not settled. Try the attach on a CPU runtime first, not
+  on a charged L4. No AI session may handle the token.
 - Install the CLI from the owner's own terminal. Installed from inside
   the desktop app it lands in the app's private copy of `AppData`, and
   the owner's shell then fails with "failed to canonicalize script path".

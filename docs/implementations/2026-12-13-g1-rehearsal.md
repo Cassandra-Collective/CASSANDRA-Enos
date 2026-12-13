@@ -120,8 +120,10 @@ All on a Windows laptop, CPU only, Python 3.12, PyTorch 2.10.0+cpu, on
    `enos relay status` showed two segments. The store was a folder on the
    laptop and was deleted afterwards.
 
-4. **The whole check.** `scripts/check.sh`, after the commit, so that the
-   secret scan read it: see the pull request.
+4. **The whole check.** `scripts/check.sh` from Git Bash, after the commit,
+   so that the secret scan read it: lock, format, lint, types, secret scan
+   and tests. 915 passed and 2 skipped, the two tests that really
+   compile a model, which need the Microsoft compiler on Windows.
 
 **Not verified.**
 

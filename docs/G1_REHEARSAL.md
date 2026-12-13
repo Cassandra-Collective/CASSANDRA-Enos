@@ -30,7 +30,7 @@ Use `notebooks/relay_turn.ipynb`, from `main`. Never use *Save in GitHub*.
 | `CONFIG` | `"rehearse"` |
 | `SEED` | `0` |
 | `TAKEOVER` | `False`. `True` only if the session before this one died |
-| `REVISION` | `"main"` |
+| `REVISION` | `"2296906a3f75481ebef2614f1f82febf1d519a40"`, the same in every session of the rehearsal |
 
 1. *Runtime → Change runtime type*: L4. Connect, and read the Resources
    panel before anything runs: 22.5 GB of GPU memory and the usage rate. If
@@ -48,6 +48,16 @@ The command stops by itself: with `HOURS = 1.25` it trains for an hour,
 writes the last checkpoint and frees the baton. A later session with the
 same settings continues from that checkpoint.
 
+**Why one commit and not `main`.** A segment is refused when the code that
+affects results differs from the code the run's checkpoint was trained on
+(FR-RLY-09). `main` will move under `src/` while the rehearsal is still
+running, so every session checks out the commit above, which is the one
+that added the config.
+
+**When to expect the end.** About 80 minutes after *Run all* with `HOURS =
+1.25`: a few minutes of install and fetch, an hour of training, then the
+last checkpoint and the release. Write the clock time down when you start.
+
 ## What to expect, as estimates
 
 From the shape probe's measurement of this model on an L4 at micro-batch 8
@@ -56,12 +66,12 @@ From the shape probe's measurement of this model on an L4 at micro-batch 8
 | | Estimate |
 | --- | --- |
 | Steps a minute | about 34 |
-| Steps in the first session | about 2,000 of 20,000 |
+| Steps in the first session | Fewer than 2,000 of 20,000. The hour also holds up to four validations and two checkpoints, and training waits for each. A count well under 2,000 is not a fault |
 | The first loss printed | about 10.8, the value of a model that knows nothing |
 | A validation, every 500 steps | 10,485,760 tokens, forward only. Its time has never been measured: write it down |
 | A checkpoint, every 25 minutes and at the end | 2.79 GiB to the store |
 | Units for the first session | about 3.5, at 2.73 an hour for about 1.3 hours connected |
-| Units for all 20,000 steps | 27 or more |
+| Units for all 20,000 steps | 27 or more. G1 itself costs that again. Going on after the first session is the owner's decision |
 
 The first training shard and the validation shard are fetched from Hugging
 Face at the start, 200 MB each.
