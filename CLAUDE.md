@@ -202,6 +202,11 @@ The job is to make them runnable and to say exactly how to run them.
 | The trial's results file | With the self-ending cell on, the file does not reach the browser. The owner fetches `probe/repeat/results.jsonl` from the store's page and hands it over, and the notebook is fixed in the next piece. Decided by the owner on 6 December 2026, from two options |
 | How a paid session of the trial ends | The owner is told the minute it is finished and how to end it, and the probe's own unit limit stops it early. The notebook's last cell also ends its own runtime (`runtime.unassign()`, found in a forum post only): tried on the free T4 first and relied on only if it worked there. Decided by the owner on 6 December 2026, from two options |
 | The A100 that came unasked | At the start of the rehearsal's session Colab connected an A100 when an L4 was asked for. The owner chose to run G0's reduced probe on it at once, with G0's limit raised from 8 to 10 units for that session, then to end it and go on to the rehearsal on an L4. Decided by the owner on 6 December 2026. It changes no other decision: the mixed-GPU relay stays dropped and the card for G3 is still chosen after G1 and G2 |
+| Compute stays on Colab | Decided by the owner on 13 December 2026, after three more requests for an L4 gave none and after a comparison of rented cards and academic programmes at that day's prices. No other provider is used. What was found: Colab's capacity is short on every plan, by Google's own pinned notice of 2 December 2026 ("access is not guaranteed on any tier"), and Pro and Pro+ accounts report the same downgrades; whether Pro+ raises the chance of an L4 is not known. The purchase order is unchanged |
+| G1's data | The token shards of the Hugging Face dataset `kjj0/fineweb10B-gpt2` at one fixed revision: the token stream every public record behind the 3.28 line reads. The raw FineWeb sample they were made from was replaced on 31 January 2025, so tokenising it again gives other tokens. Decided by the owner on 13 December 2026, from three options. **Built** on the branch `g1-preparation`; see `docs/implementations/2026-12-13-g1-data-path.md` |
+| G1's validation split and pass line | The first 10,485,760 tokens of the one validation shard, the public definition; at most 3.28, registered in `registry/pass_lines/g1.toml`. The split follows from the data the owner chose; the pass line was already in the SRS |
+| Dataset downloads for G1's preparation | The validation shard and the first training shard, 200 MB each, to a folder beside the repository on the owner's laptop. Allowed by the owner on 13 December 2026, from three options. Nothing else was downloaded |
+| G1's length | 20,000 steps of 32 sequences: 655,360,000 tokens. Decided by the owner on 13 December 2026, from three options; the engineer had recommended asking the doctoral teammate or the expert first. The owner was told that it is about 9.8 L4-hours plain or 5.3 with `torch.compile` (estimates) against the roadmap's 3 to 6, and that public records with a similar recipe used 1.6 to 3.3 billion tokens at a batch of 512 |
 
 ## Where the work stands
 
@@ -648,6 +653,19 @@ batch of 32; and the list of what G0 did not measure. Every number carries
 its label (measured, estimate, plan, third party) and, when measured, the
 card, the PyTorch version and the date.
 
+**G1's data path is built on the branch `g1-preparation`,** by the owner's
+decisions of 13 December 2026; see
+`docs/implementations/2026-12-13-g1-data-path.md`. A manifest may now hold
+shards that are already token ids; the FineWeb manifest names all 104
+public shards with their checksums; `configs/g1.toml` reads it; and G1's
+pass line is registered. It ran on a CPU only. Two real shards were fetched
+to the owner's laptop and matched their checksums, and every whole document
+in them re-encodes to the same ids with our GPT-2 tokenizer. No loss has
+been computed on FineWeb, and nothing of it has run on Colab. **The g1
+config is still provisional:** its optimizer and schedule values are the
+schema's defaults and wait for the owner. Waiting for the owner as well:
+the wording added to FR-DAT-06, and how often G1 validates.
+
 Still to ask the owner, when it starts to block:
 
 - Whether G0 is closed, now that the L4, the G4 and the A100 have each
@@ -713,6 +731,19 @@ Still to ask the owner, when it starts to block:
   Still not seen: whether the stop button stops a segment cleanly.
 
 Notes for whoever builds it:
+
+- A dataset is text, which the pipeline tokenises, or token ids that
+  somebody published (`format = "token-bin"`). After the local cache the
+  two are the same kind of file: add nothing downstream that asks which.
+  A manifest of token ids names its vocabulary, and that is part of its
+  hash; a text manifest's hash must stay as it is, or every config hash
+  moves.
+- `data/fineweb10b-gpt2/manifest.toml` is written by
+  `tools/make_fineweb_manifest.py` from the host's listing. Do not edit it
+  by hand: a test renders it again and compares. It lists all 104 shards;
+  a run fetches only those its cursor reaches.
+- A pass line's file must not change once its gate has run. It is
+  registered by the commit that last touched it.
 
 - PyTorch's deterministic switch belongs to the whole process. Only the
   trial's child processes turn it on, through `Trainer(deterministic=True)`.
@@ -823,8 +854,10 @@ notebooks/            g0_probe, g0_benchmark, relay_turn, relay_acceptance, repe
                       committed without outputs
 registry/             benchmark_log.jsonl, the shared benchmark log; card_availability.md,
                       which cards Colab connected and when; relay_acceptance/,
-                      the acceptance records the gate-run guard reads
+                      the acceptance records the gate-run guard reads; pass_lines/,
+                      one registered pass line for each prepared gate
 data/synthetic-english/  the small generated corpus that tests train on
+data/fineweb10b-gpt2/  the manifest of the FineWeb token shards of G1 and G2; no shard is kept here
 src/cassandra_enos/
   config.py           schema, TOML loading, canonical hash
   tokenizer/          interface, GPT-2 loader with vendored vocabulary, byte tokenizer
@@ -851,7 +884,8 @@ src/cassandra_enos/
   device.py, provenance.py, clock.py, metrics.py, cli.py
 tests/                CPU tests, one file per module; fake_hub.py stands in for
                       Hugging Face
-tools/                make_synthetic_corpus.py, colab_install.py
+tools/                make_synthetic_corpus.py, colab_install.py, make_fineweb_manifest.py,
+                      check_token_shards.py
 scripts/              check.sh, secret_scan.sh
 .github/workflows/    CI
 ```
