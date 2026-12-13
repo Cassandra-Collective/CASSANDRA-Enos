@@ -203,7 +203,7 @@ The job is to make them runnable and to say exactly how to run them.
 | How a paid session of the trial ends | The owner is told the minute it is finished and how to end it, and the probe's own unit limit stops it early. The notebook's last cell also ends its own runtime (`runtime.unassign()`, found in a forum post only): tried on the free T4 first and relied on only if it worked there. Decided by the owner on 6 December 2026, from two options |
 | The A100 that came unasked | At the start of the rehearsal's session Colab connected an A100 when an L4 was asked for. The owner chose to run G0's reduced probe on it at once, with G0's limit raised from 8 to 10 units for that session, then to end it and go on to the rehearsal on an L4. Decided by the owner on 6 December 2026. It changes no other decision: the mixed-GPU relay stays dropped and the card for G3 is still chosen after G1 and G2 |
 | Compute stays on Colab | Decided by the owner on 13 December 2026, after three more requests for an L4 gave none and after a comparison of rented cards and academic programmes at that day's prices. No other provider is used for the project's runs. The two free academic routes found that day stay open as a side option for the doctoral teammate to apply for, which changes no project work: Google Cloud research credits, and the MareNostrum 5 call, whose last listed cut-off was 20 December 2026 (the owner's answer, from three options). What was found: Colab's capacity is short on every plan, by Google's own pinned notice of 2 December 2026 ("access is not guaranteed on any tier"), and Pro and Pro+ accounts report the same downgrades; whether Pro+ raises the chance of an L4 is not known. The purchase order is unchanged |
-| G1's data | The token shards of the Hugging Face dataset `kjj0/fineweb10B-gpt2` at one fixed revision: the token stream every public record behind the 3.28 line reads. The raw FineWeb sample they were made from was replaced on 31 January 2025, so tokenising it again gives other tokens. Decided by the owner on 13 December 2026, from three options. **Built** on the branch `g1-preparation`; see `docs/implementations/2026-12-13-g1-data-path.md` |
+| G1's data | The token shards of the Hugging Face dataset `kjj0/fineweb10B-gpt2` at one fixed revision: the token stream every public record behind the 3.28 line reads. The raw FineWeb sample they were made from was replaced on 31 January 2025, so tokenising it again gives other tokens. Decided by the owner on 13 December 2026, from three options. **Built**, and its pull request was merged into `main` the same day, on the owner's word; see `docs/implementations/2026-12-13-g1-data-path.md` |
 | G1's validation split and pass line | The first 10,485,760 tokens of the one validation shard, the public definition; at most 3.28, registered in `registry/pass_lines/g1.toml`. The split follows from the data the owner chose; the pass line was already in the SRS |
 | SRS wording of G1's data path | The owner accepted the sentences added to FR-DAT-06 as drafted, on 13 December 2026, from three options: a shard published as token ids is verified, refused under another tokenizer and stored unchanged, and a sample is decoded and encoded again before first use |
 | The Colab MCP server | Not used. The owner looked at Google's `googlecolab/colab-mcp` on 13 December 2026 and chose to keep driving Colab through the browser. It could not make a card connect, and it would run code in the runtime that holds `HF_TOKEN` |
@@ -682,12 +682,15 @@ batch of 32; and the list of what G0 did not measure. Every number carries
 its label (measured, estimate, plan, third party) and, when measured, the
 card, the PyTorch version and the date.
 
-**G1's data path is built on the branch `g1-preparation`,** by the owner's
-decisions of 13 December 2026; see
+**G1's data path is built, and its pull request was merged into `main`**
+on 13 December 2026, by the owner's decisions of that day; see
 `docs/implementations/2026-12-13-g1-data-path.md`. A manifest may now hold
 shards that are already token ids; the FineWeb manifest names all 104
 public shards with their checksums; `configs/g1.toml` reads it; and G1's
-pass line is registered. It ran on a CPU only. Two real shards were fetched
+pass line is registered. It ran on a CPU only: on a Windows laptop, and
+on Linux in the pull request's CI, where 916 passed and none skipped in
+2 minutes 44 seconds (measured once, GitHub's ubuntu-24.04 runner,
+13 December 2026). Two real shards were fetched
 to the owner's laptop and matched their checksums, and every whole document
 in them re-encodes to the same ids with our GPT-2 tokenizer. No loss has
 been computed on FineWeb, and nothing of it has run on Colab. **The g1
